@@ -62,6 +62,10 @@ export async function seedDemo(db: Db, now = new Date()) {
     ['Pića', { hr: 'Pošip 0,75 l', en: 'Pošip white wine 0.75 l', de: 'Pošip Weißwein 0,75 l' }, {}, 3200, 25, ['sumpor']],
     ['Pića', { hr: 'Mineralna voda 0,75 l', en: 'Sparkling water 0.75 l', de: 'Mineralwasser 0,75 l' }, {}, 450, 25, []],
     ['Pića', { hr: 'Espresso', en: 'Espresso', de: 'Espresso' }, {}, 200, 25, []],
+    ['Pića', { hr: 'Domaći sok od naranče 0,3 l', en: 'Fresh orange juice 0.3 l', de: 'Frischer Orangensaft 0,3 l' }, {}, 450, 13, []],
+    ['Pića', { hr: 'Prošek 0,1 l', en: 'Prošek dessert wine 0.1 l', de: 'Prošek Dessertwein 0,1 l' },
+      { hr: 'domaće slatko desertno vino', en: 'homemade sweet dessert wine', de: 'hausgemachter süßer Dessertwein' }, 500, 25, ['sumpor']],
+    ['Pića', { hr: 'Limunada s mentom', en: 'Lemonade with mint', de: 'Limonade mit Minze' }, {}, 400, 13, []],
   ];
   const menu: { id: number; name: string; price: number; vat: number }[] = [];
   let sort = 0, catIdx = -1, lastCat = '';
@@ -72,6 +76,27 @@ export async function seedDemo(db: Db, now = new Date()) {
       [r.id, category, JSON.stringify(name), JSON.stringify(description), price, vat, JSON.stringify(allergens), catIdx * 1000 + sort++],
     )).rows[0];
     menu.push({ id: m.id, name: name.hr, price, vat });
+  }
+  // oznake okusa: po njima AI konobar preporučuje ("pije mi se nešto slatko")
+  const tags: Record<string, string[]> = {
+    'Dalmatinski pršut i paški sir': ['domaće'], 'Salata od hobotnice': ['lagano', 'hladno', 'preporuka kuće'], 'Riblja juha': ['toplo', 'lagano'],
+    'Crni rižot': ['preporuka kuće'], 'Pašticada s njokima': ['zasitno', 'domaće', 'preporuka kuće'], 'Riba s gradela (kg)': ['lagano'],
+    'Tjestenina s povrćem': ['vegansko', 'lagano'], 'Rožata': ['slatko', 'domaće'], 'Torta od mjendula': ['slatko'],
+    'Domaće crno vino 0,5 l': ['alkoholno', 'domaće'], 'Pošip 0,75 l': ['alkoholno'], 'Mineralna voda 0,75 l': ['bezalkoholno', 'osvježavajuće'],
+    'Espresso': ['toplo', 'gorko'], 'Domaći sok od naranče 0,3 l': ['slatko', 'bezalkoholno', 'osvježavajuće', 'za djecu'],
+    'Prošek 0,1 l': ['slatko', 'alkoholno', 'domaće'], 'Limunada s mentom': ['osvježavajuće', 'bezalkoholno', 'kiselo'],
+  };
+  for (const [hr, t] of Object.entries(tags)) await db.query(`update menu_items set tags = $3 where restaurant_id = $1 and name->>'hr' = $2`, [r.id, hr, JSON.stringify(t)]);
+  // ponuda dana za danas
+  const todayLocal = utcToLocal(now, tz).date;
+  for (const [name, desc, price, allergens, t, sortN] of [
+    [{ hr: 'Brudet od škarpine s palentom', en: 'Scorpion fish stew with polenta', de: 'Drachenkopf-Eintopf mit Polenta' }, { hr: 'ulov jutros, kuha se dva sata', en: 'caught this morning, slow-cooked for two hours', de: 'heute Morgen gefangen, zwei Stunden gekocht' }, 2400, ['riba', 'celer'], ['preporuka kuće', 'zasitno'], 0],
+    [{ hr: 'Fritule', en: 'Fritule (Dalmatian doughnuts)', de: 'Fritule (dalmatinische Krapfen)' }, {}, 500, ['gluten', 'jaja', 'mlijeko'], ['slatko', 'domaće'], 1],
+  ] as const) {
+    await db.query(
+      `insert into menu_items (restaurant_id, category, name, description, price_cents, vat_rate, allergens, tags, sort, special_on) values ($1,'Ponuda dana',$2,$3,$4,13,$5,$6,$7,$8)`,
+      [r.id, JSON.stringify(name), JSON.stringify(desc), price, JSON.stringify(allergens), JSON.stringify(t), sortN, todayLocal],
+    );
   }
 
   // ---------- gosti ----------
@@ -197,4 +222,12 @@ export async function seedDemo(db: Db, now = new Date()) {
   await order(tl('3'), new Date(now.getTime() - 4 * 60_000), 'new', [[3, 2], [4, 1], [10, 1], [11, 2]], 'order', 'Jedan rižot bez sira');
   await order(tl('T1'), new Date(now.getTime() - 12 * 60_000), 'accepted', [[7, 2], [12, 2]]);
   await order(tl('T3'), new Date(now.getTime() - 60_000), 'new', [], 'request_bill');
+
+  // program vjernosti i dvije kartice: Marko je na 4. posjetu, Ivana ima spremnu nagradu (fiksni kodovi samo za demo)
+  await db.query(`update restaurants set loyalty_every = 5, loyalty_reward = 'desert gratis' where id = $1`, [r.id]);
+  const marko = (await db.query(
+    `insert into loyalty_cards (restaurant_id, guest_id, code, display_name, visits) values ($1,$2,'DEMKARTAMP','Marko',4) returning id`, [r.id, guests[0]],
+  )).rows[0];
+  await db.query(`insert into loyalty_cards (restaurant_id, guest_id, code, display_name, visits) values ($1,$2,'DEMKARTAVK','Ivana',5)`, [r.id, guests[3]]);
+  await db.query(`update orders set loyalty_card_id = $2 where restaurant_id = $1 and status = 'new' and kind = 'order'`, [r.id, marko.id]);
 }

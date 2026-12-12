@@ -179,6 +179,16 @@
   .alg span { display: inline-block; padding: 5px 10px; border: 1px solid var(--crta); border-radius: 999px; font-size: 13px; font-weight: 600; background: #fff; }
   .alg input:checked + span { background: var(--ulje-svj); border-color: var(--ulje); color: var(--ulje-tamno); }
   .alg input:focus-visible + span { outline: 3px solid var(--ulje); outline-offset: 2px; }
+  .tagsel input:checked + span { background: var(--zeleno-svj); border-color: var(--skura); color: var(--skura); }
+  .mi .tg { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .mi .tg span { font-size: 12px; font-weight: 600; color: var(--skura); background: var(--zeleno-svj); padding: 1px 8px; border-radius: 999px; }
+  .spgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 6px; }
+  .sprev { display: grid; gap: 10px; }
+  .pv { border: 1px solid var(--crta); border-radius: var(--r); padding: 12px; background: #fff; display: grid; gap: 8px; }
+  .pv.miss { border-color: var(--crveno); }
+  .pv .warn { font-size: 12px; color: var(--ulje-tamno); }
+  .ordcard { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-s); background: var(--ulje-svj); font-size: 14px; }
+  @media (max-width: 900px) { .spgrid { grid-template-columns: 1fr; } }
 
   /* ---------- stolovi ---------- */
   .tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
@@ -310,6 +320,7 @@
     <nav class="tabs" aria-label="Dijelovi panela">
       <button data-tab="res" class="on">Rezervacije</button>
       <button data-tab="orders">Narudžbe <span class="badge" id="ordCount"></span></button>
+      <button data-tab="specials">Ponuda dana</button>
       <button data-tab="guests">Gosti</button>
       <button data-tab="menu" data-owner>Meni</button>
       <button data-tab="tables" data-owner>Stolovi i QR</button>
@@ -353,6 +364,39 @@
         <label class="switch"><input type="checkbox" id="oSound"> Zvuk za nove narudžbe i rezervacije</label>
       </div>
       <div id="oList" class="board"></div>
+    </section>
+
+    <!-- ponuda dana: dodaju je i konobari; vidi se u QR meniju samo taj dan -->
+    <section data-p="specials" class="hidden">
+      <div class="bar">
+        <h2>Ponuda dana</h2>
+        <span class="muted small">Gosti je vide u QR meniju samo taj dan, a AI konobar je preporučuje.</span>
+        <span class="sp"></span>
+        <div class="seg" role="group" aria-label="Dan" id="spDay"><button data-day="0" class="on">Danas</button><button data-day="1">Sutra</button></div>
+        <button class="btn" id="spCopy">Ista kao jučer</button>
+      </div>
+      <div class="spgrid">
+        <div class="panel" id="spAi">
+          <h3>Brzi unos jednom porukom</h3>
+          <p>Napišite ponudu kao poruku, npr. „brudet od škarpine 22 €, tiramisu 6 €”. AI je pretvori u stavke s prijevodima, a vi pregledate prije spremanja.</p>
+          <textarea class="in" id="spText" rows="3" maxlength="1500" placeholder="danas brudet od škarpine 22 €, rižot s plodovima mora 18 €, domaći tiramisu 6 €"></textarea>
+          <div><button class="btn btn-p" id="spParse">Pretvori u stavke</button></div>
+          <div id="spPreview" class="sprev"></div>
+        </div>
+        <form class="panel" id="spForm">
+          <h3>Dodaj ručno</h3>
+          <div class="row2"><label class="field"><span>Naziv</span><input name="hr" required placeholder="npr. Brudet od škarpine"></label>
+            <label class="field"><span>Cijena (€)</span><input name="price" inputmode="decimal" required placeholder="22,00"></label></div>
+          <label class="field"><span>Opis <span class="hint">nije obavezno</span></span><input name="dhr" placeholder="npr. s palentom"></label>
+          <details><summary class="small">Prijevod za strane goste (nije obavezno; AI konobar prevodi i sam)</summary>
+            <div class="row2" style="margin-top:8px"><label class="field"><span>Engleski</span><input name="en"></label><label class="field"><span>Njemački</span><input name="de"></label></div></details>
+          <div class="field"><span>Alergeni</span><div class="alg" data-alg></div></div>
+          <div class="field"><span>Oznake <span class="hint">po njima AI konobar preporučuje</span></span><div class="alg tagsel" data-tags></div></div>
+          <div><button class="btn btn-p">Dodaj u ponudu</button></div>
+        </form>
+      </div>
+      <div class="cat"><h3 id="spWhen">Danas na meniju</h3></div>
+      <div id="spList"></div>
     </section>
 
     <!-- gosti -->
@@ -457,6 +501,14 @@
           <label class="field"><span>Upit za recenziju gostima</span>
             <select id="sReviewMode"><option value="approval">Konobar odobrava za svakog gosta</option><option value="auto">Šalje se automatski svima koji su bili</option><option value="off">Ne šalje se</option></select></label>
           <label class="field"><span>Što AI asistent treba znati <span class="hint">parking, ljubimci, dječja stolica, vegansko, terasa…</span></span><textarea id="sInfo" rows="5"></textarea></label>
+        </div>
+        <div class="panel">
+          <h3>Kartica gosta i nagrade</h3>
+          <p>Gost otvori karticu sa stola (QR meni) i spremi je u Google Wallet, Apple Wallet ili kao web stranicu. Posjeti se broje kad rezervacija završi ili kad ih konobar upiše.</p>
+          <div class="fgrid">
+            <label class="field"><span>Nagrada svaki <span class="hint">0 = bez nagrade</span></span><input id="sLoyEvery" type="number" min="0" max="50"></label>
+            <label class="field" style="grid-column:span 2"><span>Nagrada</span><input id="sLoyReward" maxlength="60" placeholder="npr. desert gratis"></label>
+          </div>
         </div>
         <div class="panel">
           <h3>Povezano</h3>

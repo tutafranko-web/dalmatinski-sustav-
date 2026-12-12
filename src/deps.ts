@@ -1,4 +1,5 @@
 import type { Restaurant } from './services/types.js';
+import type { WalletCfg } from './services/wallet.js';
 
 export interface Config {
   publicBaseUrl: string;            // npr. https://app.opsisdalmatia.com
@@ -50,7 +51,7 @@ export type WhatsAppBody =
 /** Minimalno sučelje prema Claude Messages API-ju (lako za mockati u testovima). */
 export interface LLM {
   create(params: {
-    model: string; max_tokens: number; system: string; messages: any[]; tools: any[];
+    model: string; max_tokens: number; system: string; messages: any[]; tools: any[]; tool_choice?: any;
   }): Promise<{ content: any[]; stop_reason: string | null }>;
 }
 
@@ -60,4 +61,6 @@ export interface Deps {
   transport: Transport;
   llm: LLM | null;             // null = chatbot isključen
   now: () => Date;
+  /** Google Wallet i Apple Wallet; bez ključeva gost ima samo web karticu */
+  wallet?: WalletCfg | null;
 }

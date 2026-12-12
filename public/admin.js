@@ -13,6 +13,9 @@ const DAY_NAMES = ['', 'Ponedjeljak', 'Utorak', 'Srijeda', 'Četvrtak', 'Petak',
 const DAY_SHORT = ['', 'Pon', 'Uto', 'Sri', 'Čet', 'Pet', 'Sub', 'Ned'];
 const ALLERGENS = ['gluten', 'rakovi', 'jaja', 'riba', 'kikiriki', 'soja', 'mlijeko', 'orašasti plodovi', 'celer', 'gorušica', 'sezam', 'sumpor', 'lupina', 'mekušci'];
 const RAMP = ['#e3eee9', '#bfd9cf', '#8fbfae', '#5e9f8a', '#357e69', '#1e4d43'];
+/** oznake po kojima AI konobar preporučuje ("pije mi se nešto slatko") */
+const TAGS = ['slatko', 'kiselo', 'gorko', 'ljuto', 'osvježavajuće', 'lagano', 'zasitno', 'bezalkoholno', 'alkoholno', 'toplo', 'hladno', 'vegansko', 'vegetarijansko', 'domaće', 'za djecu', 'preporuka kuće', 'sezonsko'];
+const chipChecks = (name, list, sel) => list.map((a) => `<label><input type="checkbox" name="${name}" value="${a}" ${sel.includes(a) ? 'checked' : ''}><span>${a}</span></label>`).join('');
 const BASE_TITLE = document.title;
 
 /** hrvatska množina: 1 gost, 2 gosta, 5 gostiju */
@@ -598,10 +601,15 @@ function renderOrders() {
       <div><span class="pill ${o.status === 'new' ? 'st-pending_guarantee' : 'st-confirmed'}">${o.status === 'new' ? 'novo' : 'prihvaćeno'}</span> <b>${KIND[o.kind]}</b> <span class="small muted">u ${hm(o.created_at)}</span></div>
       ${o.items.length ? `<ul>${o.items.map((i) => `<li><b>${i.qty}×</b> ${esc(i.name)}</li>`).join('')}</ul><div class="tot">ukupno ${eur(o.total_cents)}</div>` : ''}
       ${o.notes ? `<div class="nt">✎ ${esc(o.notes)}</div>` : ''}
+      ${o.card_code ? `<div class="ordcard">★ Kartica: <b>${esc(o.card_name)}</b> · ${loyLine(o.card_visits, o.card_redeemed)}<button class="btn btn-s" data-visit="${esc(o.card_code)}">Zapiši posjet</button></div>` : ''}
       <div class="acts-big">${o.status === 'new' ? `<button class="btn btn-p" data-o="${o.id}" data-s="accepted">Prihvati</button>` : ''}
         <button class="btn ${o.status === 'new' ? '' : 'btn-p'}" data-o="${o.id}" data-s="served">${o.kind === 'order' ? 'Posluženo' : 'Riješeno'}</button>
         <button class="btn btn-ghost btn-danger" data-o="${o.id}" data-s="cancelled">Poništi</button></div></div>`;
   }).join('');
+  el.querySelectorAll('[data-visit]').forEach((b) => b.onclick = guard(async () => {
+    const c = await post(`/loyalty/${b.dataset.visit}/visit`);
+    toast(`Posjet zapisan: ${c.name}, ${loyLine(c.visits, c.redeemed)}.`); await pollOrders();
+  }));
   el.querySelectorAll('[data-o]').forEach((b) => b.onclick = guard(async () => {
     if (b.dataset.s === 'cancelled' && !confirm('Poništiti ovaj zahtjev?')) return;
     await post(`/orders/${b.dataset.o}/status`, { status: b.dataset.s }); await pollOrders();
@@ -641,6 +649,9 @@ async function openGuest(g) {
       <div class="field"><span>Oznake</span><div class="tags-edit" id="gTags"></div></div>
       <label class="field"><span>Bilješka</span><textarea name="notes" rows="3" maxlength="1000">${esc(g.notes)}</textarea></label>
       <div><button class="btn btn-p">Spremi</button></div></form>
+    ${g.card_code ? `<div class="dr-sec"><h4>Kartica gosta</h4><div class="ordcard">★ <span class="mono">${esc(g.card_code)}</span> · ${loyLine(g.card_visits, g.card_redeemed)}</div>
+      <div class="acts-big"><button class="btn btn-p" id="gVisit">Zapiši današnji posjet</button>${loyReady(g.card_visits, g.card_redeemed) ? '<button class="btn" id="gRedeem">Iskoristi nagradu</button>' : ''}
+      <a class="btn" href="/k/${esc(g.card_code)}" target="_blank" rel="noopener">Otvori karticu</a></div></div>` : ''}
     <div class="dr-sec"><h4>Kontakt</h4><dl class="facts"><dt>Mobitel</dt><dd>${g.phone ? `<a href="tel:${esc(g.phone)}">${esc(g.phone)}</a>` : '–'}</dd><dt>Email</dt><dd>${esc(g.email || '–')}</dd>
       <dt>Bio</dt><dd>${g.visits}×</dd><dt>Nije došao</dt><dd>${g.no_shows}×</dd></dl></div>
     <div class="dr-sec"><h4>Rezervacije</h4>${hist.length ? `<table class="tbl"><tbody>${hist.map((h) => `<tr><td class="mono small">${shortDate(h.start_at)} ${hm(h.start_at)}</td><td>${h.party_size} os.</td><td>${esc(h.table_label || '')}</td><td><span class="pill st-${h.status}">${STATUS[h.status]}</span></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nema.</p>'}</div>
@@ -653,6 +664,10 @@ async function openGuest(g) {
       await put(`/guests/${g.id}`, { name: f.get('name'), notes: f.get('notes'), tags: getTags() });
       toast('Spremljeno.'); closeDrawer(); await loadGuests();
     });
+    for (const [id, action, ok] of [['#gVisit', 'visit', 'Posjet je zapisan.'], ['#gRedeem', 'redeem', 'Nagrada je iskorištena.']]) {
+      const b = body.querySelector(id);
+      if (b) b.onclick = guard(async () => { await post(`/loyalty/${g.card_code}/${action}`); toast(ok); closeDrawer(); await loadGuests(); });
+    }
     const d = body.querySelector('#gDel');
     if (d) d.onclick = guard(async () => {
       if (!confirm(`Trajno obrisati podatke za ${g.name}? Ovo se ne može vratiti.`)) return;
@@ -677,7 +692,8 @@ async function loadMenu() {
       <div><div class="nm">${esc(m.name.hr || m.name.en)}</div>
         ${m.name.en || m.name.de ? `<div class="tr">${[m.name.en && 'EN ' + esc(m.name.en), m.name.de && 'DE ' + esc(m.name.de)].filter(Boolean).join(' · ')}</div>` : ''}
         ${m.description?.hr ? `<div class="ds">${esc(m.description.hr)}</div>` : ''}
-        ${m.allergens.length ? `<div class="al">${m.allergens.map((a) => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}</div>
+        ${m.allergens.length ? `<div class="al">${m.allergens.map((a) => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}
+        ${(m.tags || []).length ? `<div class="tg">${m.tags.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}</div>
       <div class="pr">${eur(m.price_cents)}</div>
       <label class="switch sw"><input type="checkbox" data-av="${m.id}" ${m.available ? 'checked' : ''}><span>${m.available ? 'ima' : 'nema'}</span></label>
       <div class="ops"><button class="btn btn-ghost btn-s" data-move="${m.id}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Gore">↑</button><button class="btn btn-ghost btn-s" data-move="${m.id}" data-d="1" ${i === arr.length - 1 ? 'disabled' : ''} aria-label="Dolje">↓</button>
@@ -692,8 +708,99 @@ async function loadMenu() {
   el.querySelectorAll('[data-cmove]').forEach((b) => b.onclick = guard(() => reorder({ cat: Number(b.dataset.cmove), d: Number(b.dataset.d) })));
 }
 LOADERS.menu = guard(loadMenu);
+
+// =====================================================================
+// PONUDA DANA (smije i konobar)
+// =====================================================================
+let SP = { today: null, ai: false, items: [] }, SP_DAY = 0;
+const spDate = () => (SP.today ? addDays(SP.today, SP_DAY) : todayStr());
+const loyLine = (visits, redeemed) => {
+  const every = SET?.loyalty_every || 0;
+  if (!every) return `${visits} ${pl(visits, 'posjet', 'posjeta', 'posjeta')}`;
+  return loyReady(visits, redeemed) ? '<b style="color:var(--ulje-tamno)">nagrada spremna</b>' : `${visits % every} / ${every}`;
+};
+const loyReady = (visits, redeemed) => (SET?.loyalty_every || 0) > 0 && Math.floor(visits / SET.loyalty_every) - redeemed > 0;
+const euroToCents = (v) => { const c = Math.round(Number(String(v ?? '').replace(/\s|€/g, '').replace(',', '.')) * 100); return Number.isFinite(c) && c >= 0 ? c : null; };
+
+async function loadSpecials() {
+  SP = await api('/specials');
+  const day = spDate();
+  document.querySelectorAll('#spDay button').forEach((b) => b.classList.toggle('on', Number(b.dataset.day) === SP_DAY));
+  $('spWhen').textContent = `${SP_DAY ? 'Sutra' : 'Danas'} na meniju · ${longDate(day)}`;
+  $('spAi').classList.toggle('hidden', !SP.ai);
+  const list = SP.items.filter((m) => m.special_on === day);
+  $('spList').innerHTML = list.length ? list.map((m) => `<div class="mi ${m.available ? '' : 'off'}">
+      <div><div class="nm">${esc(m.name.hr || m.name.en)}</div>
+        ${m.name.en || m.name.de ? `<div class="tr">${[m.name.en && 'EN ' + esc(m.name.en), m.name.de && 'DE ' + esc(m.name.de)].filter(Boolean).join(' · ')}</div>` : ''}
+        ${m.description?.hr ? `<div class="ds">${esc(m.description.hr)}</div>` : ''}
+        ${m.allergens.length ? `<div class="al">${m.allergens.map((a) => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--ulje-tamno)">alergeni nisu upisani</div>'}
+        ${(m.tags || []).length ? `<div class="tg">${m.tags.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}</div>
+      <div class="pr">${eur(m.price_cents)}</div>
+      <label class="switch sw"><input type="checkbox" data-spav="${m.id}" ${m.available ? 'checked' : ''}><span>${m.available ? 'ima' : 'rasprodano'}</span></label>
+      <div class="ops"><button class="btn btn-s" data-sped="${m.id}">Uredi</button></div></div>`).join('')
+    : `<div class="empty"><b>Za ${SP_DAY ? 'sutra' : 'danas'} još nema ponude</b>Dodajte je porukom ili ručno, ili kliknite „Ista kao jučer”.</div>`;
+  $('spList').querySelectorAll('[data-spav]').forEach((cb) => cb.onchange = guard(async () => {
+    await put(`/specials/${cb.dataset.spav}`, { available: cb.checked });
+    toast(cb.checked ? 'Opet u ponudi.' : 'Označeno kao rasprodano: gosti ga više ne vide.'); await loadSpecials();
+  }));
+  $('spList').querySelectorAll('[data-sped]').forEach((b) => b.onclick = () => editItem(SP.items.find((x) => x.id === Number(b.dataset.sped)), day));
+}
+LOADERS.specials = guard(loadSpecials);
+document.querySelectorAll('#spDay button').forEach((b) => b.onclick = () => { SP_DAY = Number(b.dataset.day); LOADERS.specials(); });
+$('spCopy').onclick = guard(async () => {
+  const day = spDate();
+  const r = await post('/specials/copy', { from: addDays(day, -1), to: day });
+  toast(r.copied ? `Preneseno ${r.copied} ${pl(r.copied, 'jelo', 'jela', 'jela')} od jučer.` : 'Jučer nije bilo ponude dana.'); await loadSpecials();
+});
+document.querySelector('#spForm [data-alg]').innerHTML = chipChecks('al', ALLERGENS, []);
+document.querySelector('#spForm [data-tags]').innerHTML = chipChecks('tg', TAGS, []);
+$('spForm').onsubmit = guard(async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const price = euroToCents(f.get('price'));
+  if (price === null) throw new Error('Cijena mora biti broj, npr. 18,50.');
+  const name = { hr: String(f.get('hr')).trim() };
+  for (const l of ['en', 'de']) if (String(f.get(l) || '').trim()) name[l] = String(f.get(l)).trim();
+  await post('/specials', { name, description: f.get('dhr') ? { hr: String(f.get('dhr')).trim() } : {}, price_cents: price,
+    allergens: f.getAll('al'), tags: f.getAll('tg'), special_on: spDate() });
+  e.target.reset(); toast('Dodano u ponudu dana.'); await loadSpecials();
+});
+$('spParse').onclick = guard(async () => {
+  const text = $('spText').value.trim();
+  if (!text) throw new Error('Napišite ponudu dana.');
+  $('spParse').disabled = true; $('spPreview').innerHTML = '<p class="muted">AI čita…</p>';
+  try {
+    const { items } = await post('/specials/parse', { text });
+    renderPreview(items);
+  } finally { $('spParse').disabled = false; }
+});
+function renderPreview(items) {
+  if (!items.length) { $('spPreview').innerHTML = '<p class="muted">AI u poruci nije našao jela. Napišite naziv i cijenu, npr. „brudet 22 €”.</p>'; return; }
+  $('spPreview').innerHTML = items.map((it, i) => `<div class="pv ${it.price_cents == null ? 'miss' : ''}" data-i="${i}">
+      <div class="row2"><label class="field"><span>Naziv</span><input data-k="hr" value="${esc(it.name.hr)}"></label>
+        <label class="field"><span>Cijena (€)</span><input data-k="price" inputmode="decimal" value="${it.price_cents == null ? '' : (it.price_cents / 100).toFixed(2).replace('.', ',')}" placeholder="upišite cijenu"></label></div>
+      <div class="small muted">${[it.name.en && 'EN ' + esc(it.name.en), it.name.de && 'DE ' + esc(it.name.de)].filter(Boolean).join(' · ')}${it.description?.hr ? ' · ' + esc(it.description.hr) : ''}</div>
+      <div class="alg">${chipChecks('al' + i, ALLERGENS, it.allergens)}</div>
+      <div class="warn">Alergene je predložio AI: provjerite ih s kuhinjom.${it.tags.length ? ' Oznake: ' + esc(it.tags.join(', ')) : ''}</div></div>`).join('')
+    + '<div><button class="btn btn-p" id="spSaveAll">Spremi sve u ponudu</button> <button class="btn btn-ghost" id="spDrop">Odbaci</button></div>';
+  $('spDrop').onclick = () => { $('spPreview').innerHTML = ''; };
+  $('spSaveAll').onclick = guard(async () => {
+    const boxes = [...$('spPreview').querySelectorAll('.pv')];
+    const ready = boxes.map((b) => {
+      const it = items[Number(b.dataset.i)];
+      const price = euroToCents(b.querySelector('[data-k=price]').value);
+      b.classList.toggle('miss', price === null || !b.querySelector('[data-k=price]').value.trim());
+      return { ...it, name: { ...it.name, hr: b.querySelector('[data-k=hr]').value.trim() || it.name.hr }, price_cents: b.querySelector('[data-k=price]').value.trim() ? price : null,
+        allergens: [...b.querySelectorAll('input:checked')].map((x) => x.value) };
+    });
+    if (ready.some((x) => x.price_cents === null)) throw new Error('Upišite cijenu za označena jela.');
+    for (const x of ready) await post('/specials', { name: x.name, description: x.description, price_cents: x.price_cents, allergens: x.allergens, tags: x.tags, special_on: spDate() });
+    $('spPreview').innerHTML = ''; $('spText').value = '';
+    toast(`Spremljeno ${ready.length} ${pl(ready.length, 'jelo', 'jela', 'jela')} u ponudu dana.`); await loadSpecials();
+  });
+}
 const itemPayload = (m, over = {}) => ({ category: m.category, name: m.name, description: m.description || {}, price_cents: m.price_cents,
-  vat_rate: Number(m.vat_rate), allergens: m.allergens, available: m.available, sort: m.sort, ...over });
+  vat_rate: Number(m.vat_rate), allergens: m.allergens, available: m.available, sort: m.sort, tags: m.tags || [], special_on: m.special_on ?? null, ...over });
 
 /** novi redoslijed: kategorija × 1000 + mjesto u kategoriji, pa se spremaju samo promijenjeni */
 async function reorder({ item, cat, d }) {
@@ -711,9 +818,11 @@ async function reorder({ item, cat, d }) {
 }
 
 $('mNew').onclick = () => editItem(null);
-function editItem(m) {
-  const cats = [...new Set(MENU.map((x) => x.category))];
-  const v = m || { category: cats[0] || '', name: {}, description: {}, price_cents: 0, vat_rate: 13, allergens: [], available: true };
+/** uređivanje jela; special = dan ponude dana (tada ide preko /specials, što smije i konobar) */
+function editItem(m, special = null) {
+  const cats = special ? ['Ponuda dana'] : [...new Set(MENU.map((x) => x.category))];
+  const v = m || { category: cats[0] || '', name: {}, description: {}, price_cents: 0, vat_rate: 13, allergens: [], tags: [], available: true };
+  const base = special ? '/specials' : '/menu';
   const html = `<form class="dr-sec" id="iForm">
     <label class="field"><span>Kategorija</span><input name="category" value="${esc(v.category)}" list="catList" required placeholder="npr. Glavna jela" ${m ? '' : 'autofocus'}>
       <datalist id="catList">${cats.map((c) => `<option>${esc(c)}</option>`).join('')}<option>Predjela</option><option>Glavna jela</option><option>Deserti</option><option>Pića</option><option>Vina</option></datalist></label>
@@ -724,7 +833,10 @@ function editItem(m) {
     <div class="row2"><label class="field"><span>Cijena (€)</span><input name="price" inputmode="decimal" value="${m ? (v.price_cents / 100).toFixed(2).replace('.', ',') : ''}" required placeholder="18,00"></label>
       <label class="field"><span>PDV</span><select name="vat">${[13, 25, 5].map((x) => `<option value="${x}" ${Number(v.vat_rate) === x ? 'selected' : ''}>${x} %</option>`).join('')}</select></label></div>
     <div class="field"><span>Alergeni <span class="hint">gosti ih vide na svom jeziku i mogu sakriti jela s njima</span></span>
-      <div class="alg">${ALLERGENS.map((a) => `<label><input type="checkbox" name="al" value="${a}" ${v.allergens.includes(a) ? 'checked' : ''}><span>${a}</span></label>`).join('')}</div></div>
+      <div class="alg">${chipChecks('al', ALLERGENS, v.allergens)}</div></div>
+    <div class="field"><span>Oznake <span class="hint">po njima AI konobar preporučuje, npr. slatko za „pije mi se nešto slatko”</span></span>
+      <div class="alg tagsel">${chipChecks('tg', [...new Set([...TAGS, ...(v.tags || [])])], v.tags || [])}</div>
+      <input class="in" name="tgx" placeholder="druge oznake, odvojene zarezom" style="margin-top:6px"></div>
     <label class="switch"><input type="checkbox" name="available" ${v.available ? 'checked' : ''}> Ima ga danas (vidi se u meniju)</label>
     <div class="acts-big"><button class="btn btn-p btn-lg">${m ? 'Spremi promjene' : 'Dodaj u meni'}</button>${m ? '<button type="button" class="btn btn-danger" id="iDel">Obriši</button>' : ''}</div></form>`;
   openDrawer(m ? esc(v.name.hr || v.name.en) : 'Novo jelo ili piće', m ? esc(v.category) : '', html, (body) => {
@@ -735,16 +847,18 @@ function editItem(m) {
       const tr = (keys) => Object.fromEntries(Object.entries(keys).map(([k, n]) => [k, String(f.get(n) || '').trim()]).filter(([, x]) => x));
       const body2 = { category: String(f.get('category')).trim(), name: tr({ hr: 'hr', en: 'en', de: 'de' }), description: tr({ hr: 'dhr', en: 'den', de: 'dde' }),
         price_cents: price, vat_rate: Number(f.get('vat')), allergens: f.getAll('al'), available: !!f.get('available'),
-        sort: m ? m.sort : (Math.max(-1, ...MENU.filter((x) => x.category === String(f.get('category')).trim()).map((x) => x.sort)) + 1) };
-      if (m) await put(`/menu/${m.id}`, body2); else await post('/menu', body2);
-      toast(m ? 'Spremljeno.' : 'Dodano u meni.'); closeDrawer(); await loadMenu();
+        tags: [...f.getAll('tg'), ...String(f.get('tgx') || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)],
+        sort: m ? m.sort : (Math.max(-1, ...MENU.filter((x) => x.category === String(f.get('category')).trim()).map((x) => x.sort)) + 1),
+        ...(special ? { special_on: m?.special_on ?? special } : {}) };
+      if (m) await put(`${base}/${m.id}`, body2); else await post(base, body2);
+      toast(m ? 'Spremljeno.' : 'Dodano.'); closeDrawer(); await (special ? loadSpecials() : loadMenu());
     });
     const d = body.querySelector('#iDel');
     if (d) d.onclick = guard(async () => {
       if (!confirm(`Obrisati „${v.name.hr || v.name.en}”?`)) return;
-      const r = await del(`/menu/${m.id}`);
+      const r = await del(`${base}/${m.id}`);
       toast(r.result === 'archived' ? 'Jelo je već bilo naručivano, pa je arhivirano: nestaje iz menija, stare narudžbe ostaju.' : 'Obrisano.');
-      closeDrawer(); await loadMenu();
+      closeDrawer(); await (special ? loadSpecials() : loadMenu());
     });
   });
 }
@@ -965,7 +1079,11 @@ async function loadSettings() {
   $('sConn').innerHTML = row('Stripe (garancija karticom)', s.stripe_connected, s.stripe_connected ? 'spojen' : 'nije spojen')
     + row('WhatsApp poruke gostima', s.whatsapp_connected, s.whatsapp_connected ? 'spojen' : 'spaja Opsis')
     + row('SMS kad WhatsApp ne prođe', s.sms_enabled, s.sms_enabled ? 'uključen' : 'uključuje Opsis')
+    + row('AI konobar i chat', s.ai_enabled, s.ai_enabled ? 'uključen' : 'uključuje Opsis')
+    + row('Kartica u Google Wallet', s.wallet_google, s.wallet_google ? 'uključena' : 'uključuje Opsis')
+    + row('Kartica u Apple Wallet', s.wallet_apple, s.wallet_apple ? 'uključena' : 'uključuje Opsis')
     + row('Fiskalizacija', s.fiscal_enabled, s.fiscal_enabled ? 'uključena' : 'isključena (koristite svoju blagajnu)');
+  $('sLoyEvery').value = s.loyalty_every; $('sLoyReward').value = s.loyalty_reward || '';
   if (s.role === 'owner') await loadStaff();
 }
 LOADERS.settings = guard(loadSettings);
@@ -997,6 +1115,7 @@ $('sSave').onclick = guard(async () => {
     guarantee_mode: $('sGuar').value, guarantee_min_party: Number($('sGuarMin').value), no_show_fee_cents: Math.round(Number(String($('sFee').value).replace(',', '.')) * 100),
     opening_hours: hours, closed_dates: CLOSED,
     google_review_url: $('sReview').value.trim() || null, review_mode: $('sReviewMode').value, info_text: $('sInfo').value,
+    loyalty_every: Number($('sLoyEvery').value) || 0, loyalty_reward: $('sLoyReward').value.trim(),
   });
   toast('Postavke su spremljene.'); await loadSettings(); $('hName').textContent = SET.name;
 });

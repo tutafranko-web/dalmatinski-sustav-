@@ -7,7 +7,10 @@ import { resendFailed } from './fiscal/invoices.js';
 import { purgeOldChats } from './ai/chatbot.js';
 import type { Deps } from './deps.js';
 import { seedDemo } from './demo.js';
-import { checkProductionEnv, pemFromEnv } from './config.js';
+import { checkProductionEnv, pemFromEnv, walletFromEnv } from './config.js';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const env = process.env;
 
@@ -49,6 +52,11 @@ async function main() {
     llm: env.ANTHROPIC_API_KEY ? anthropicLLM(env.ANTHROPIC_API_KEY) : null,
     now: () => new Date(),
   };
+  // slike za Apple Wallet karticu (Google ih čita s javne adrese /static/wallet/)
+  const walletDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'wallet');
+  const images = Object.fromEntries(['icon.png', 'icon@2x.png', 'icon@3x.png', 'logo.png', 'logo@2x.png', 'logo@3x.png']
+    .map((f) => [f, readFileSync(join(walletDir, f))]));
+  deps.wallet = walletFromEnv(env, deps.config.publicBaseUrl, images);
 
   const cisSender = env.FISCAL_ENABLED === 'true' ? httpsCisSender(pemFromEnv(env.FISCAL_CA_PEM)) : null;
   const app = await buildApp(db, deps, {

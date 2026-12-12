@@ -287,6 +287,13 @@ function openCheckout(url) {
 }
 
 let DONE = null;
+/** rezervacija u Google ili Apple Wallet: gost dokazuje tko je kontaktom s rezervacije */
+function walletRow(code) {
+  if (!R.wallet || (!R.wallet.google && !R.wallet.apple) || !MCONTACT) return "";
+  const base = `/b/${encodeURIComponent(slug)}/wallet/${encodeURIComponent(code)}`;
+  const qs = `?contact=${encodeURIComponent(MCONTACT)}&lang=${L}`;
+  return `<div class="wallets">${OpsisWallet.html(L, R.wallet, { google: base + "/google" + qs, apple: base + "/apple" + qs })}</div>`;
+}
 function ticket({ code, date, time, party_size, status }, inner) {
   return `<div class="ticket">
     <div class="t-top"><div class="rn">${esc(R.name)}</div>${inner.head}
@@ -304,9 +311,10 @@ function renderDone(d) {
     head: `<h2>${esc(t('seeYou'))}</h2><p>${esc(sent)}</p>`,
     foot: `<div class="t-acts"><button class="btn" id="icsBtn">${esc(t('addCal'))}</button>
       <a class="btn" href="?code=${esc(d.code)}&lang=${L}">${esc(t('manageLink'))}</a>
-      <button class="btn btn-ghost" id="againBtn">${esc(t('newBooking'))}</button></div>`,
+      <button class="btn btn-ghost" id="againBtn">${esc(t('newBooking'))}</button></div>${walletRow(d.code)}`,
   });
   $('done').classList.remove('hidden');
+  OpsisWallet.bind($('done'));
   $('icsBtn').onclick = () => downloadIcs(d);
   $('againBtn').onclick = () => { DONE = null; $('done').classList.add('hidden'); $('pick').classList.remove('hidden'); $('bookForm').reset(); loadSlots(); scrollTo(0, 0); };
   scrollTo(0, 0);
@@ -355,8 +363,9 @@ function renderManage(note = '') {
     head: `<h2>${esc(t('reservation'))}</h2>`,
     foot: open ? `<div class="t-acts">${r.status === 'pending_guarantee' ? `<a class="btn btn-p" href="/g/${esc(r.code)}" target="_top">${esc(t('enterCard'))}</a>` : ''}
       <button class="btn" id="mChange">${esc(t('change'))}</button><button class="btn" id="icsBtn2">${esc(t('addCal'))}</button>
-      <button class="btn btn-danger" id="mCancel">${esc(t('cancel'))}</button></div><div id="mMsg"></div>` : '<div id="mMsg"></div>',
+      <button class="btn btn-danger" id="mCancel">${esc(t('cancel'))}</button></div>${walletRow(r.code)}<div id="mMsg"></div>` : '<div id="mMsg"></div>',
   });
+  OpsisWallet.bind($('mView'));
   if (!open) return;
   $('icsBtn2').onclick = () => downloadIcs(r);
   $('mCancel').onclick = async () => {

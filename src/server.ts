@@ -19,7 +19,14 @@ import { AppError, type Restaurant } from './services/types.js';
 import { isValidDate, utcToLocal } from './time.js';
 import { fallbackReply, runChat } from './ai/chatbot.js';
 import { executeTool } from './ai/tools.js';
-import { adminMenu, deleteMenuItem, openOrders, placeOrder, publicMenu, setOrderStatus, tableByQr, upsertMenuItem } from './services/orders.js';
+import {
+  adminMenu, copySpecials, deleteMenuItem, listSpecials, openOrders, placeOrder, publicMenu, setOrderStatus, SPECIALS_CATEGORY, tableByQr, upsertMenuItem,
+} from './services/orders.js';
+import { adminCard, cardByCode, cardView, createCard, recordVisit, redeemReward } from './services/loyalty.js';
+import { cardPass, passLang, reservationPass, syncWalletCards } from './services/passes.js';
+import { applePkpass, googleSaveUrl, type PassData } from './services/wallet.js';
+import { menuChat } from './ai/menu-assistant.js';
+import { parseSpecials } from './ai/specials-parser.js';
 import { issueInvoice } from './fiscal/invoices.js';
 import type { CisSender } from './fiscal/cis.js';
 
@@ -93,6 +100,25 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
   await app.register(fastifyStatic, { root: PUBLIC_DIR, prefix: '/static/' });
 
   const chatLimit = rateLimiter(20, 60_000);
+  // AI konobar: najviše 60 poruka po stolu na sat (trošak), uz ograničenje po IP-u
+  const tableChatLimit = rateLimiter(60, 3600_000);
+  const cardLimit = rateLimiter(60, 60_000);
+  const today = (r: { timezone: string }) => utcToLocal(deps.now(), r.timezone).date;
+  async function qrContext(token: string) {
+    const t = await tableByQr(db, token);
+    return { t, r: await getRestaurantBySlug(db, t.slug) };
+  }
+  /** Wallet kartica: Google = preusmjeravanje na spremanje, Apple = .pkpass datoteka. */
+  function sendPass(reply: any, kind: string, pass: PassData) {
+    if (kind === 'google' && deps.wallet?.google) return reply.redirect(googleSaveUrl(deps.wallet.google, pass, deps.now()), 302);
+    if (kind === 'apple' && deps.wallet?.apple) {
+      return reply.type('application/vnd.apple.pkpass')
+        .header('content-disposition', `attachment; filename="${pass.kind === 'card' ? 'kartica' : 'rezervacija'}-${pass.serial}.pkpass"`)
+        .header('cache-control', 'no-store')
+        .send(applePkpass(deps.wallet.apple, pass, deps.now()));
+    }
+    throw new AppError(404, 'wallet_disabled', 'Ova vrsta kartice nije podešena na serveru');
+  }
   const bookLimit = rateLimiter(10, 60_000);
   const orderLimit = rateLimiter(20, 60_000);
 
@@ -115,6 +141,7 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
     return reply.redirect(url, 302);
   });
   app.get('/admin', (_req: any, reply: any) => reply.sendFile('admin.html'));
+  app.get('/k/:code', (_req: any, reply: any) => reply.sendFile('card.html'));
   app.get('/favicon.ico', (_req: any, reply: any) => reply.redirect('/static/favicon.svg', 301));
   app.get('/', (_req: any, reply: any) => reply.sendFile('index.html'));
   app.get('/widget.js', (_req: any, reply: any) => reply.type('application/javascript').sendFile('widget.js'));
@@ -123,6 +150,11 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
   app.get('/qr/m/:token', async (req: any, reply: any) => {
     const t = await tableByQr(db, String(req.params.token));
     return svg(reply, await qrSvg(`${deps.config.publicBaseUrl}/m/${t.qr_token}`));
+  });
+  app.get('/qr/k/:code', async (req: any, reply: any) => {
+    cardLimit(req.ip);
+    const { card } = await cardByCode(db, String(req.params.code));
+    return reply.type('image/svg+xml').header('cache-control', 'private, max-age=86400').send(await qrSvg(`${deps.config.publicBaseUrl}/k/${card.code}`));
   });
   app.get('/qr/b/:slug', async (req: any, reply: any) => {
     const r = await getRestaurantBySlug(db, String(req.params.slug));
@@ -138,6 +170,7 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
       name: r.name, address: r.address, phone: r.phone, zones, max_party_size: r.max_party_size,
       guarantee: r.guarantee_mode === 'card' ? { min_party: r.guarantee_min_party, fee_cents: r.no_show_fee_cents } : null,
       opening_hours: r.opening_hours, closed_dates: r.closed_dates, chat_enabled: !!deps.llm,
+      wallet: { google: !!deps.wallet?.google, apple: !!deps.wallet?.apple },
       duration_minutes: r.default_duration_minutes, timezone: r.timezone,
       has_menu: (await db.query('select 1 from menu_items where restaurant_id = $1 and available and archived_at is null limit 1', [r.id])).rows.length > 0,
     };
@@ -146,7 +179,7 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
   // jelovnik za stranicu rezervacije (bez naručivanja: to ide samo preko QR koda na stolu)
   app.get('/api/r/:slug/menu', async (req: any) => {
     const r = await getRestaurantBySlug(db, req.params.slug);
-    return { menu: await publicMenu(db, r.id) };
+    return { menu: await publicMenu(db, r.id, today(r)) };
   });
 
   app.get('/api/r/:slug/availability', async (req: any) => {
@@ -213,14 +246,60 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
 
   // ---------- faza 2: QR meni ----------
   app.get('/api/qr/:token', async (req: any) => {
-    const t = await tableByQr(db, req.params.token);
-    return { restaurant: t.restaurant_name, table: t.label, menu: await publicMenu(db, t.restaurant_id) };
+    const { t, r } = await qrContext(req.params.token);
+    return {
+      restaurant: r.name, slug: r.slug, table: t.label, menu: await publicMenu(db, r.id, today(r)),
+      chat_enabled: !!deps.llm,
+      loyalty: { every: r.loyalty_every, reward: r.loyalty_reward },
+      wallet: { google: !!deps.wallet?.google, apple: !!deps.wallet?.apple },
+    };
   });
 
   app.post('/api/qr/:token/orders', async (req: any, reply: any) => {
     orderLimit(req.ip);
-    const o = await placeOrder(db, req.params.token, req.body ?? {});
+    const { r } = await qrContext(req.params.token);
+    const o = await placeOrder(db, req.params.token, req.body ?? {}, today(r));
     return reply.status(201).send({ id: o.id, kind: o.kind, total_cents: o.total_cents });
+  });
+
+  // AI konobar za stolom: preporuke iz menija i ponude dana; stavke gost sam doda u narudžbu
+  app.post('/api/qr/:token/chat', async (req: any) => {
+    chatLimit(req.ip);
+    const { t, r } = await qrContext(req.params.token);
+    tableChatLimit(`t${t.id}`);
+    const sessionId = String(req.body?.sessionId ?? '');
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) throw new AppError(400, 'bad_session', 'Neispravan sessionId');
+    return menuChat(db, deps, r, { id: t.id, label: t.label }, { sessionId, text: String(req.body?.message ?? ''), lang: String(req.body?.lang ?? '') });
+  });
+
+  // kartica gosta: gost je otvori sa stola
+  app.post('/api/qr/:token/card', async (req: any, reply: any) => {
+    bookLimit(req.ip);
+    const { r } = await qrContext(req.params.token);
+    const c = await createCard(db, r, req.body ?? {});
+    return reply.status(201).send(cardView(r, c));
+  });
+
+  app.get('/api/k/:code', async (req: any) => {
+    cardLimit(req.ip);
+    const { card, r } = await cardByCode(db, req.params.code);
+    return { ...cardView(r, card), wallet: { google: !!deps.wallet?.google, apple: !!deps.wallet?.apple } };
+  });
+
+  app.get('/k/:code/:kind', async (req: any, reply: any) => {
+    cardLimit(req.ip);
+    const { card, r } = await cardByCode(db, req.params.code);
+    return sendPass(reply, req.params.kind, cardPass(deps, r, card, passLang(req.query.lang)));
+  });
+
+  // rezervacija u Wallet: gost dokazuje tko je kontaktom s rezervacije (kao kod pregleda)
+  app.get('/b/:slug/wallet/:code/:kind', async (req: any, reply: any) => {
+    bookLimit(req.ip);
+    const r = await getRestaurantBySlug(db, req.params.slug);
+    const res = await getByCode(db, r, req.params.code);
+    await verifyGuest(db, res, req.query.contact);
+    const g = (await db.query('select name, language from guests where id = $1', [res.guest_id])).rows[0];
+    return sendPass(reply, req.params.kind, reservationPass(deps, r, res, g.name, passLang(req.query.lang ?? g.language)));
   });
 
   // ---------- admin (panel restorana) ----------
@@ -317,7 +396,7 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
 
   const SETTINGS = ['name', 'phone', 'email', 'address', 'default_language', 'opening_hours', 'closed_dates', 'slot_minutes',
     'default_duration_minutes', 'max_party_size', 'guarantee_mode', 'guarantee_min_party', 'no_show_fee_cents',
-    'google_review_url', 'review_mode', 'info_text'] as const;
+    'google_review_url', 'review_mode', 'info_text', 'loyalty_every', 'loyalty_reward'] as const;
   const JSON_SETTINGS = new Set(['opening_hours', 'closed_dates']);
 
   app.get('/api/admin/:slug/settings', async (req: any) => {
@@ -329,6 +408,9 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
     out.whatsapp_connected = !!r.whatsapp_phone_number_id;
     out.sms_enabled = r.sms_mode === 'fallback' && !!deps.transport.sendSms;
     out.fiscal_enabled = !!(r.fiscal_config as any)?.enabled;
+    out.ai_enabled = !!deps.llm;
+    out.wallet_google = !!deps.wallet?.google;
+    out.wallet_apple = !!deps.wallet?.apple;
     out.role = req.role;
     return out;
   });
@@ -343,6 +425,8 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
       if (k === 'review_mode' && !['approval', 'auto', 'off'].includes(b[k])) throw new AppError(400, 'bad_value', 'review_mode: approval, auto ili off');
       if (k === 'opening_hours' && (!Array.isArray(b[k]) || b[k].some((p: any) => !(p.weekday >= 1 && p.weekday <= 7) || !/^\d{2}:\d{2}$/.test(p.open) || !/^\d{2}:\d{2}$/.test(p.close))))
         throw new AppError(400, 'bad_value', 'Neispravno radno vrijeme');
+      if (k === 'loyalty_every' && !(Number.isInteger(b[k]) && b[k] >= 0 && b[k] <= 50)) throw new AppError(400, 'bad_value', 'Nagrada svaki: cijeli broj od 0 do 50');
+      if (k === 'loyalty_reward' && String(b[k] ?? '').length > 60) throw new AppError(400, 'bad_value', 'Nagrada: najviše 60 znakova');
       vals.push(JSON_SETTINGS.has(k) ? JSON.stringify(b[k]) : b[k]);
       sets.push(`${k} = $${vals.length}`);
     }
@@ -393,6 +477,70 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
     const r = await admin(req);
     return adminMenu(db, r.id);
   });
+  // ---------- ponuda dana: smije i konobar (kuhinja je upisuje ujutro) ----------
+  async function special(r: Restaurant, id: number) {
+    const m = (await db.query('select * from menu_items where id = $1 and restaurant_id = $2 and special_on is not null and archived_at is null', [id, r.id])).rows[0];
+    if (!m) throw new AppError(404, 'item_not_found', 'Stavka ponude dana ne postoji');
+    return m;
+  }
+  function specialInput(r: Restaurant, b: any, prev?: any) {
+    const day = String(b.special_on ?? prev?.special_on ?? today(r)).slice(0, 10);
+    if (day < today(r)) throw new AppError(400, 'bad_date', 'Ponuda dana ne može biti za prošli dan');
+    return {
+      ...b, category: String(b.category ?? '').trim() || prev?.category || SPECIALS_CATEGORY, special_on: day,
+      vat_rate: b.vat_rate !== undefined ? Number(b.vat_rate) : Number(prev?.vat_rate ?? 13),
+      sort: b.sort ?? prev?.sort ?? 0, available: b.available ?? prev?.available ?? true,
+    };
+  }
+  app.get('/api/admin/:slug/specials', async (req: any) => {
+    const r = await admin(req);
+    return { today: today(r), ai: !!deps.llm, items: await listSpecials(db, r.id, today(r)) };
+  });
+  app.post('/api/admin/:slug/specials', async (req: any, reply: any) => {
+    const r = await admin(req);
+    return reply.status(201).send(await upsertMenuItem(db, r.id, specialInput(r, req.body ?? {})));
+  });
+  app.put('/api/admin/:slug/specials/:id', async (req: any) => {
+    const r = await admin(req);
+    const prev = await special(r, Number(req.params.id));
+    return upsertMenuItem(db, r.id, specialInput(r, { ...prev, ...(req.body ?? {}) }, prev), prev.id);
+  });
+  app.delete('/api/admin/:slug/specials/:id', async (req: any) => {
+    const r = await admin(req);
+    const prev = await special(r, Number(req.params.id));
+    return { result: await deleteMenuItem(db, r.id, prev.id) };
+  });
+  app.post('/api/admin/:slug/specials/copy', async (req: any) => {
+    const r = await admin(req);
+    const to = String(req.body?.to ?? today(r));
+    if (to < today(r)) throw new AppError(400, 'bad_date', 'Ponuda dana ne može biti za prošli dan');
+    return { copied: await copySpecials(db, r.id, String(req.body?.from ?? ''), to) };
+  });
+  // jedna poruka ("danas brudet 22 €, tiramisu 6 €") → prijedlog stavki; sprema se tek kad osoblje potvrdi
+  app.post('/api/admin/:slug/specials/parse', async (req: any) => {
+    chatLimit(req.ip);
+    await admin(req);
+    return { items: await parseSpecials(deps, String(req.body?.text ?? '')) };
+  });
+
+  // ---------- kartica gosta u panelu ----------
+  app.get('/api/admin/:slug/loyalty/:code', async (req: any) => {
+    const r = await admin(req);
+    return adminCard(db, r, req.params.code);
+  });
+  app.post('/api/admin/:slug/loyalty/:code/visit', async (req: any) => {
+    const r = await admin(req);
+    const c = await recordVisit(db, r, req.params.code, today(r));
+    syncWalletCards(db, deps, [c]);
+    return cardView(r, c);
+  });
+  app.post('/api/admin/:slug/loyalty/:code/redeem', async (req: any) => {
+    const r = await admin(req);
+    const c = await redeemReward(db, r, req.params.code);
+    syncWalletCards(db, deps, [c]);
+    return cardView(r, c);
+  });
+
   app.delete('/api/admin/:slug/menu/:id', async (req: any) => {
     const r = await admin(req, true);
     return { result: await deleteMenuItem(db, r.id, Number(req.params.id)) };

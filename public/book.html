@@ -92,6 +92,9 @@
   .t-stub .code { font: 700 30px var(--mono); letter-spacing: .22em; }
   .t-stub .lab { font: 700 11px var(--body); letter-spacing: .1em; text-transform: uppercase; color: var(--sivo); }
   .t-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .wallets { display: flex; flex-wrap: wrap; gap: 10px; }
+  .wbtn { display: inline-flex; line-height: 0; border-radius: 26px; } .wbtn img { height: 48px; width: auto; }
+  .wtxt { display: inline-flex; align-items: center; min-height: 48px; padding: 0 18px; border-radius: 24px; border: 1px solid var(--tinta); background: #fff; color: var(--tinta); font: 600 15px/1 var(--body); }
   .t-status { display: inline-block; margin-top: 8px; }
 
   /* donja ploča: meni i radno vrijeme */
@@ -198,6 +201,7 @@
   <div class="sheet-b" id="sheetBody"></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/static/wallet-buttons.js"></script>
 <script src="/static/book.js"></script>
 </body>
 </html>

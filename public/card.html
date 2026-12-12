@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1e4d43">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/wallet/logo@3x.png">
+<title>Kartica gosta</title>
+<link rel="stylesheet" href="/static/opsis.css">
+<style>
+  .wrap { max-width: 440px; margin: 0 auto; padding: 14px 16px 40px; display: grid; gap: 14px; }
+  .langs { display: flex; justify-content: flex-end; gap: 2px; }
+  .langs button { border: 0; background: none; color: var(--sivo); font: 700 13px var(--body); padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+  .langs button.on { color: var(--tinta); background: var(--crta-2); }
+
+  /* kartica: iste škure kao u panelu, zlatno sunce kao znak programa */
+  .gcard { position: relative; aspect-ratio: 1.58; border-radius: 18px; padding: 18px 20px; color: #fff; background: var(--lamele);
+    box-shadow: 0 18px 40px rgba(20, 40, 34, .28), inset 0 0 0 1px rgba(255, 255, 255, .06); display: flex; flex-direction: column; overflow: hidden; }
+  .gcard::after { content: ''; position: absolute; right: -40px; top: -40px; width: 150px; height: 150px; border-radius: 50%; background: radial-gradient(circle, rgba(201, 154, 30, .55), rgba(201, 154, 30, 0) 70%); }
+  .gcard .top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; position: relative; z-index: 1; }
+  .gcard .rn { font: 700 20px var(--display); }
+  .gcard .kind { font: 700 10px var(--body); letter-spacing: .16em; text-transform: uppercase; color: #e9c46a; white-space: nowrap; }
+  .gcard .who { margin-top: auto; font: 700 30px var(--display); line-height: 1.05; }
+  .gcard .prog { margin-top: 10px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .gcard .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .55); }
+  .gcard .dot.on { background: #e9c46a; border-color: #e9c46a; }
+  .gcard .dot.gift { border-style: dashed; }
+  .gcard .ptxt { font-size: 13px; opacity: .9; margin-left: 4px; }
+  .gcard .ready { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: #e9c46a; color: var(--tinta); font-weight: 700; font-size: 14px; }
+
+  .box { background: var(--vapno); border: 1px solid var(--crta); border-radius: 14px; padding: 16px; display: grid; gap: 10px; }
+  .box h2 { font-size: 18px; }
+  .qr { display: grid; grid-template-columns: 112px 1fr; gap: 14px; align-items: center; }
+  .qr img { width: 112px; height: 112px; background: #fff; border-radius: 8px; border: 1px solid var(--crta-2); }
+  .qr .code { font: 700 20px var(--mono); letter-spacing: .12em; }
+  .wallets { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .wbtn { display: inline-flex; padding: 0; line-height: 0; border-radius: 26px; }
+  .wbtn img { height: 48px; width: auto; }
+  .wtxt { display: inline-flex; align-items: center; min-height: 48px; padding: 0 18px; border-radius: 24px; border: 1px solid var(--tinta); color: var(--tinta);
+    font: 600 15px/1 var(--body); background: #fff; }
+  .staff { border-color: var(--ulje); background: var(--ulje-svj); }
+  .staff .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .err { padding: 16px; border-radius: 12px; background: var(--crveno-svj); color: var(--crveno); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="langs" role="group" aria-label="Jezik / Language"><button data-l="hr">HR</button><button data-l="en">EN</button><button data-l="de">DE</button></div>
+  <div id="main"></div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/static/wallet-buttons.js"></script>
+<script>
+'use strict';
+const T = {
+  hr: { kind: 'Kartica gosta', visits: 'Posjeta', ready: 'Nagrada vas čeka', every: 'Svaki {n}. posjet: {reward}', left: 'još {k} do nagrade',
+    show: 'Pokažite ovaj kod konobaru', showSub: 'Posjet se zapisuje, a nagradu dobivate na licu mjesta.', save: 'Spremite karticu na mobitel',
+    home: 'Ili dodajte ovu stranicu na početni zaslon: u pregledniku izbornik Dijeli ili ⋮, pa „Dodaj na početni zaslon”.', share: 'Pošalji si link', copied: 'Link je kopiran.',
+    book: 'Rezerviraj stol', staff: 'Za konobara', visit: 'Zapiši današnji posjet', redeem: 'Iskoristi nagradu', visitOk: 'Posjet je zapisan.', redeemOk: 'Nagrada je iskorištena.', notFound: 'Kartica ne postoji.',
+    noProgram: 'Restoran zasad nema nagrade, ali kartica pamti vaše posjete i brzo vas vodi do rezervacije.' },
+  en: { kind: 'Guest card', visits: 'Visits', ready: 'Your reward is waiting', every: 'Every {n}th visit: {reward}', left: '{k} more to your reward',
+    show: 'Show this code to your waiter', showSub: 'The visit is recorded and you get your reward on the spot.', save: 'Save the card to your phone',
+    home: 'Or add this page to your home screen: in the browser tap Share or ⋮, then "Add to Home Screen".', share: 'Send me the link', copied: 'Link copied.',
+    book: 'Book a table', staff: 'For staff', visit: "Record today's visit", redeem: 'Redeem reward', visitOk: 'Visit recorded.', redeemOk: 'Reward redeemed.', notFound: 'Card not found.',
+    noProgram: 'The restaurant has no rewards yet, but the card keeps your visits and gets you to booking fast.' },
+  de: { kind: 'Gästekarte', visits: 'Besuche', ready: 'Ihre Prämie wartet', every: 'Jeder {n}. Besuch: {reward}', left: 'noch {k} bis zur Prämie',
+    show: 'Zeigen Sie diesen Code dem Kellner', showSub: 'Der Besuch wird erfasst und die Prämie gibt es vor Ort.', save: 'Karte aufs Handy speichern',
+    home: 'Oder diese Seite zum Startbildschirm hinzufügen: im Browser Teilen oder ⋮, dann „Zum Home-Bildschirm“.', share: 'Link an mich senden', copied: 'Link kopiert.',
+    book: 'Tisch reservieren', staff: 'Für das Personal', visit: 'Heutigen Besuch erfassen', redeem: 'Prämie einlösen', visitOk: 'Besuch erfasst.', redeemOk: 'Prämie eingelöst.', notFound: 'Karte nicht gefunden.',
+    noProgram: 'Das Restaurant hat noch keine Prämien, aber die Karte merkt sich Ihre Besuche und führt schnell zur Reservierung.' },
+};
+const $ = (id) => document.getElementById(id);
+const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const code = decodeURIComponent(location.pathname.split('/').filter(Boolean)[1] || '').toUpperCase();
+let L = (new URLSearchParams(location.search).get('lang') || localStorage.getItem('opsis-lang') || navigator.language || 'hr').slice(0, 2).toLowerCase(); if (!T[L]) L = 'en';
+const t = (k) => T[L][k];
+let C = null;
+let toastT;
+function toast(text, err) { const el = $('toast'); el.textContent = text; el.className = 'toast on' + (err ? ' err' : ''); clearTimeout(toastT); toastT = setTimeout(() => { el.className = 'toast'; }, 3000); }
+
+/** konobar koji je prijavljen u panel istog restorana na ovom mobitelu vidi gumbe za posjet i nagradu */
+function staffSession() {
+  try { const s = JSON.parse(localStorage.getItem('opsis-admin') || 'null'); return s && C && s.slug === C.restaurant.slug ? s : null; } catch { return null; }
+}
+async function staffCall(action) {
+  const s = staffSession();
+  const r = await fetch(`/api/admin/${encodeURIComponent(s.slug)}/loyalty/${encodeURIComponent(code)}/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.key }, body: '{}' });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.message || 'Greška');
+  C = { ...C, ...d };
+  render();
+  toast(action === 'visit' ? t('visitOk') : t('redeemOk'));
+}
+
+function render() {
+  document.documentElement.lang = L;
+  document.querySelectorAll('.langs button').forEach((b) => b.classList.toggle('on', b.dataset.l === L));
+  if (!C) return;
+  document.title = `${C.restaurant.name} · ${t('kind')}`;
+  const p = C.program;
+  let prog = `<div class="prog"><span class="ptxt">${t('visits')}: <b>${C.visits}</b></span></div>`;
+  if (p) {
+    prog = p.rewards_available > 0
+      ? `<div class="prog"><span class="ready">★ ${esc(t('ready'))}: ${esc(p.reward)}</span></div>`
+      : `<div class="prog" aria-label="${esc(`${p.progress} / ${p.every}`)}">${Array.from({ length: p.every }, (_, i) => `<span class="dot ${i < p.progress ? 'on' : ''} ${i === p.every - 1 ? 'gift' : ''}"></span>`).join('')}
+         <span class="ptxt">${esc(t('left').replace('{k}', p.every - p.progress))}</span></div>`;
+  }
+  const s = staffSession();
+  $('main').innerHTML = `
+    <div class="gcard" role="img" aria-label="${esc(`${C.restaurant.name}, ${t('kind')}, ${C.name}`)}">
+      <div class="top"><span class="rn">${esc(C.restaurant.name)}</span><span class="kind">${esc(t('kind'))}</span></div>
+      <div class="who">${esc(C.name)}</div>${prog}</div>
+    ${s ? `<div class="box staff"><h2>${esc(t('staff'))}</h2><div class="acts"><button class="btn btn-p" id="sVisit">${esc(t('visit'))}</button>
+      ${p && p.rewards_available > 0 ? `<button class="btn" id="sRedeem">${esc(t('redeem'))}</button>` : ''}</div></div>` : ''}
+    <div class="box"><div class="qr"><img src="/qr/k/${encodeURIComponent(code)}" alt=""><div><b>${esc(t('show'))}</b><div class="code">${esc(code)}</div>
+      <div class="small muted">${esc(t('showSub'))}</div></div></div></div>
+    <div class="box"><h2>${esc(t('save'))}</h2><div class="wallets" id="wallets">${OpsisWallet.html(L, C.wallet, { google: `/k/${code}/google?lang=${L}`, apple: `/k/${code}/apple?lang=${L}` })}
+      <button class="btn" id="share">${esc(t('share'))}</button></div><p class="small muted" style="margin:0">${esc(t('home'))}</p></div>
+    <div class="box"><p style="margin:0">${p ? `<b>${esc(t('every').replace('{n}', p.every).replace('{reward}', p.reward))}</b>` : esc(t('noProgram'))}</p>
+      <div><a class="btn btn-p" href="/b/${encodeURIComponent(C.restaurant.slug)}?lang=${L}">${esc(t('book'))}</a></div></div>`;
+  OpsisWallet.bind($('wallets'));
+  $('share').onclick = async () => {
+    const url = location.origin + location.pathname;
+    try { if (navigator.share) await navigator.share({ title: `${C.restaurant.name} · ${t('kind')}`, url }); else { await navigator.clipboard.writeText(url); toast(t('copied')); } } catch {}
+  };
+  if ($('sVisit')) $('sVisit').onclick = () => staffCall('visit').catch((e) => toast(e.message, true));
+  if ($('sRedeem')) $('sRedeem').onclick = () => staffCall('redeem').catch((e) => toast(e.message, true));
+}
+document.querySelectorAll('.langs button').forEach((b) => b.onclick = () => { L = b.dataset.l; localStorage.setItem('opsis-lang', L); render(); });
+
+(async function init() {
+  render();
+  try {
+    const r = await fetch(`/api/k/${encodeURIComponent(code)}`);
+    if (!r.ok) throw new Error();
+    C = await r.json();
+    try { localStorage.setItem('opsis-card-' + C.restaurant.slug, code); } catch {}
+    render();
+  } catch { $('main').innerHTML = `<div class="err">${esc(t('notFound'))}</div>`; }
+})();
+</script>
+</body>
+</html>

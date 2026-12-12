@@ -28,6 +28,9 @@ export interface Restaurant {
   admin_api_key: string;
   info_text: string;
   fiscal_config: Record<string, any>;
+  /** program vjernosti: svaki N-ti posjet nagrada; 0 = isključeno */
+  loyalty_every: number;
+  loyalty_reward: string;
 }
 
 export interface DiningTable {

@@ -6,6 +6,7 @@ export interface GuestRow {
   id: number; name: string; phone: string | null; email: string | null; language: string;
   visits: number; no_shows: number; notes: string; tags: string[];
   reservations: number; last_visit: Date | null; next_visit: Date | null;
+  card_code: string | null; card_visits: number | null; card_redeemed: number | null;
 }
 
 /**
@@ -20,16 +21,18 @@ export async function listGuests(db: Db, r: Restaurant, opts: { q?: string; now:
     `select g.id, g.name, g.phone, g.email, g.language, g.visits, g.no_shows, g.notes, g.tags,
             count(res.id)::int as reservations,
             max(res.start_at) filter (where res.status in ('seated','completed')) as last_visit,
-            min(res.start_at) filter (where res.status in ('confirmed','pending_guarantee') and res.start_at > $2) as next_visit
-       from guests g left join reservations res on res.guest_id = g.id
+            min(res.start_at) filter (where res.status in ('confirmed','pending_guarantee') and res.start_at > $2) as next_visit,
+            min(lc.code) as card_code, min(lc.visits) as card_visits, min(lc.redeemed) as card_redeemed
+       from guests g left join reservations res on res.guest_id = g.id left join loyalty_cards lc on lc.guest_id = g.id
       where g.restaurant_id = $1 and g.anonymized_at is null and (g.phone is not null or g.email is not null)
         and ($3::text is null or lower(g.name) like $3 or lower(coalesce(g.email, '')) like $3
              or ($4 <> '' and replace(coalesce(g.phone, ''), '+', '') like '%' || $4 || '%')
-             or lower(g.notes) like $3 or lower(g.tags::text) like $3)
+             or lower(g.notes) like $3 or lower(g.tags::text) like $3
+             or exists (select 1 from loyalty_cards c where c.guest_id = g.id and lower(c.code) = $6))
       group by g.id
       order by max(res.start_at) desc nulls last, g.id desc
       limit $5`,
-    [r.id, opts.now, like, digits.length >= 3 ? digits : '', Math.min(opts.limit ?? 200, 500)],
+    [r.id, opts.now, like, digits.length >= 3 ? digits : '', Math.min(opts.limit ?? 200, 500), q],
   )).rows;
 }
 
@@ -80,6 +83,7 @@ export async function anonymizeGuest(db: Db, r: Restaurant, contact: { phone?: s
         [g.id],
       );
       await t.query(`update reservations set notes = '' where guest_id = $1`, [g.id]);
+      await t.query('delete from loyalty_cards where guest_id = $1', [g.id]);
       await t.query(
         `delete from outbox where restaurant_id = $1 and (recipient = $2 or lower(recipient) = lower($3)
            or reservation_id in (select id from reservations where guest_id = $4))`,

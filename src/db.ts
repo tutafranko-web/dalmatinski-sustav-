@@ -25,7 +25,12 @@ export function pgSsl(connectionString: string, caPem?: string): { ca?: string; 
 }
 
 /** Produkcija: Supabase / bilo koji Postgres preko DATABASE_URL. */
+/** Postgres tip date (OID 1082). */
+const DATE_OID = 1082;
+
 export function createPgDb(connectionString: string, caPem?: string): Db {
+  // date ostaje tekst (GGGG-MM-DD): kao Date bi se pomaknuo za dan ovisno o vremenskoj zoni servera
+  pg.types.setTypeParser(DATE_OID, (v: string) => v);
   const pool = new pg.Pool({ connectionString, max: 10, ssl: pgSsl(connectionString, caPem), connectionTimeoutMillis: 10_000 });
   // bez ovoga prekid veze prema bazi (npr. restart poolera) ruši cijeli proces
   pool.on('error', (e) => console.error('[db] prekinuta veza u mirovanju:', e.message));
@@ -60,7 +65,8 @@ export function createPgDb(connectionString: string, caPem?: string): Db {
  */
 export async function createMemDb(loadDataDir?: Blob): Promise<Db & { dump(): Promise<Blob> }> {
   const { PGlite } = await import('@electric-sql/pglite');
-  const lite = new PGlite(loadDataDir ? { loadDataDir } : {});
+  // date ostaje tekst (GGGG-MM-DD): kao Date bi se pomaknuo za dan ovisno o vremenskoj zoni servera
+  const lite = new PGlite({ ...(loadDataDir ? { loadDataDir } : {}), parsers: { [DATE_OID]: (v: string) => v } });
   let inTx = false;
   const db: Db & { dump(): Promise<Blob> } = {
     query: (sql, params) => lite.query(sql, params as any[]) as any,

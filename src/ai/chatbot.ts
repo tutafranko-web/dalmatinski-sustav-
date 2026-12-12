@@ -10,7 +10,7 @@ const MAX_TOKENS = 2000;
 
 /** Poruke istog razgovora idu jedna po jedna: gosti na WhatsAppu često pošalju nekoliko kratkih zaredom. */
 const queues = new Map<string, Promise<unknown>>();
-async function inOrder<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export async function inOrder<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = queues.get(key) ?? Promise.resolve();
   const run = prev.then(fn, fn);
   const settled = run.catch(() => {});
