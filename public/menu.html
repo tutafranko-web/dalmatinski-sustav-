@@ -66,8 +66,8 @@
   .total { display: flex; justify-content: space-between; font: 700 18px var(--display); }
   .total b { font-family: var(--mono); }
   .algs { display: flex; flex-wrap: wrap; gap: 8px; }
-  .algs label { cursor: pointer; }
-  .algs input { position: absolute; opacity: 0; }
+  .algs label { cursor: pointer; position: relative; }
+  .algs input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; opacity: 0; }
   .algs span { display: inline-block; padding: 8px 12px; border: 1px solid var(--crta); border-radius: 999px; background: #fff; font-weight: 600; font-size: 14px; }
   .algs input:checked + span { background: var(--crveno-svj); border-color: var(--crveno); color: var(--crveno); text-decoration: line-through; }
   .algs input:focus-visible + span { outline: 3px solid var(--ulje); outline-offset: 2px; }

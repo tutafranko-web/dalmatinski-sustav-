@@ -174,8 +174,8 @@
   .switch input:checked { background: var(--skura); }
   .switch input:checked::after { transform: translateX(16px); }
   .alg { display: flex; flex-wrap: wrap; gap: 6px; }
-  .alg label { cursor: pointer; }
-  .alg input { position: absolute; opacity: 0; }
+  .alg label { cursor: pointer; position: relative; }
+  .alg input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; opacity: 0; }
   .alg span { display: inline-block; padding: 5px 10px; border: 1px solid var(--crta); border-radius: 999px; font-size: 13px; font-weight: 600; background: #fff; }
   .alg input:checked + span { background: var(--ulje-svj); border-color: var(--ulje); color: var(--ulje-tamno); }
   .alg input:focus-visible + span { outline: 3px solid var(--ulje); outline-offset: 2px; }
