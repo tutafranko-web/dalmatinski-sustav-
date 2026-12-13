@@ -93,15 +93,16 @@ function hoursText(r: Restaurant): string {
   return [1, 2, 3, 4, 5, 6, 7].map((d) => `${DAYS_HR[d]}: ${byDay.get(d)?.join(', ') ?? 'zatvoreno'}`).join('; ');
 }
 
-async function restaurantInfo(db: Db, r: Restaurant) {
+async function restaurantInfo(db: Db, r: Restaurant, now: Date) {
   const menu = (
     await db.query(
-      `select category, name, price_cents, allergens from menu_items where restaurant_id = $1 and available and archived_at is null
-        and (special_on is null or special_on = $2) order by sort, id`,
-      [r.id, utcToLocal(new Date(), r.timezone).date],
+      `select category, name, price_cents, allergens, tags, special_on from menu_items where restaurant_id = $1 and available and archived_at is null
+        and (special_on is null or special_on = $2) order by (special_on is null), sort, id`,
+      [r.id, utcToLocal(now, r.timezone).date],
     )
   ).rows.map((m: any) => ({
-    category: m.category, name: m.name.hr ?? Object.values(m.name)[0], name_en: m.name.en, price: formatEur(m.price_cents), allergens: m.allergens,
+    category: m.special_on ? 'Ponuda dana (samo danas)' : m.category, name: m.name.hr ?? Object.values(m.name)[0], name_en: m.name.en,
+    price: formatEur(m.price_cents), allergens: m.allergens, ...(m.tags?.length ? { tags: m.tags } : {}),
   }));
   return {
     name: r.name, address: r.address, phone: r.phone, opening_hours: hoursText(r),
@@ -128,7 +129,7 @@ export async function executeTool(
   try {
     switch (name) {
       case 'get_restaurant_info':
-        return await restaurantInfo(db, r);
+        return await restaurantInfo(db, r, deps.now());
 
       case 'check_availability': {
         const slots = await findAvailability(db, r, {

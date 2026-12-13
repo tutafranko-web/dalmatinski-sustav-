@@ -420,6 +420,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet
 const nm = (o) => (o && (o[L] || o.hr || o.en || Object.values(o)[0])) || '';
 const alg = (a) => L === 'hr' ? a : (ALLERGENS[a]?.[L === 'en' ? 0 : 1] || a);
 const CATS = {
+  'ponuda dana': ["Today's specials", 'Tagesangebot'],
   predjela: ['Starters', 'Vorspeisen'], 'hladna predjela': ['Cold starters', 'Kalte Vorspeisen'], 'topla predjela': ['Warm starters', 'Warme Vorspeisen'],
   juhe: ['Soups', 'Suppen'], salate: ['Salads', 'Salate'], 'glavna jela': ['Main courses', 'Hauptgerichte'], tjestenine: ['Pasta', 'Pasta'],
   rižoti: ['Risottos', 'Risottos'], riba: ['Fish', 'Fisch'], 'riba i plodovi mora': ['Fish and seafood', 'Fisch und Meeresfrüchte'], 'plodovi mora': ['Seafood', 'Meeresfrüchte'],

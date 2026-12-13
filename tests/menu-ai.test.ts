@@ -272,3 +272,16 @@ describe('Wallet', () => {
     expect(checkProductionEnv(base).warnings.join()).toContain('Apple Wallet nije podešen');
   });
 });
+
+describe('chat na webu restorana', () => {
+  it('zna današnju ponudu i oznake okusa, sutrašnju ne', async () => {
+    const { app, staff, db, deps, r } = await app0();
+    await app.inject({ method: 'POST', url: '/api/admin/konoba-test/specials', headers: staff, payload: { name: { hr: 'Fritule' }, price_cents: 500, tags: ['slatko'] } });
+    await app.inject({ method: 'POST', url: '/api/admin/konoba-test/specials', headers: staff, payload: { name: { hr: 'Peka' }, price_cents: 2500, special_on: '2026-07-11' } });
+    const { executeTool } = await import('../src/ai/tools.js');
+    const info: any = await executeTool(db, deps, r, 'get_restaurant_info', {}, { source: 'chat' });
+    expect(info.menu[0]).toMatchObject({ category: 'Ponuda dana (samo danas)', name: 'Fritule', tags: ['slatko'] });
+    expect(info.menu.map((m: any) => m.name)).not.toContain('Peka');
+    expect(info.menu.find((m: any) => m.name === 'Prošek 0,1 l').tags).toEqual(['slatko', 'alkoholno']);
+  });
+});
