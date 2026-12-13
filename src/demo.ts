@@ -1,6 +1,6 @@
 import type { Db } from './db.js';
 import { newCode } from './services/reservations.js';
-import { localToUtc, utcToLocal } from './time.js';
+import { localToUtc, serviceDate, utcToLocal } from './time.js';
 
 /**
  * Demo restoran za lokalno isprobavanje i prezentacije klijentima: stolovi, meni na tri jezika,
@@ -88,7 +88,7 @@ export async function seedDemo(db: Db, now = new Date()) {
   };
   for (const [hr, t] of Object.entries(tags)) await db.query(`update menu_items set tags = $3 where restaurant_id = $1 and name->>'hr' = $2`, [r.id, hr, JSON.stringify(t)]);
   // ponuda dana za danas
-  const todayLocal = utcToLocal(now, tz).date;
+  const todayLocal = serviceDate(now, tz); // radni dan restorana, kao u meniju
   for (const [name, desc, price, allergens, t, sortN] of [
     [{ hr: 'Brudet od škarpine s palentom', en: 'Scorpion fish stew with polenta', de: 'Drachenkopf-Eintopf mit Polenta' }, { hr: 'ulov jutros, kuha se dva sata', en: 'caught this morning, slow-cooked for two hours', de: 'heute Morgen gefangen, zwei Stunden gekocht' }, 2400, ['riba', 'celer'], ['preporuka kuće', 'zasitno'], 0],
     [{ hr: 'Fritule', en: 'Fritule (Dalmatian doughnuts)', de: 'Fritule (dalmatinische Krapfen)' }, {}, 500, ['gluten', 'jaja', 'mlijeko'], ['slatko', 'domaće'], 1],
