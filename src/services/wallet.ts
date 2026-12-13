@@ -114,19 +114,55 @@ async function googleToken(cfg: GoogleWalletCfg, fetchFn: typeof fetch): Promise
   return token.value;
 }
 
-/**
- * Osvježi već spremljenu Google karticu (npr. novi broj posjeta). Ako je gost karticu nije spremio, Google vrati 404 i to je u redu.
- * Vraća true ako je kartica promijenjena.
- */
-export async function googleRefresh(cfg: GoogleWalletCfg, p: PassData, fetchFn: typeof fetch = fetch): Promise<boolean> {
-  const obj = googleObject(cfg, p);
-  const res = await fetchFn(`https://walletobjects.googleapis.com/walletobjects/v1/genericObject/${encodeURIComponent(obj.id)}`, {
-    method: 'PATCH', headers: { authorization: `Bearer ${await googleToken(cfg, fetchFn)}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ header: obj.header, subheader: obj.subheader, textModulesData: obj.textModulesData }),
+const API = 'https://walletobjects.googleapis.com/walletobjects/v1';
+async function googleCall(cfg: GoogleWalletCfg, fetchFn: typeof fetch, method: string, path: string, body?: unknown) {
+  return fetchFn(`${API}${path}`, {
+    method, headers: { authorization: `Bearer ${await googleToken(cfg, fetchFn)}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+}
+
+/** Djelomična izmjena spremljene kartice. Vraća false ako je gost karticu nije spremio (Google vrati 404). */
+export async function googlePatch(cfg: GoogleWalletCfg, objectId: string, body: unknown, fetchFn: typeof fetch = fetch): Promise<boolean> {
+  const res = await googleCall(cfg, fetchFn, 'PATCH', `/genericObject/${encodeURIComponent(objectId)}`, body);
   if (res.status === 404) return false;
   if (!res.ok) throw new Error(`Google Wallet ${res.status}: ${(await res.text()).slice(0, 200)}`);
   return true;
+}
+
+/** Osvježi već spremljenu Google karticu (novi broj posjeta, novi termin rezervacije). */
+export async function googleRefresh(cfg: GoogleWalletCfg, p: PassData, fetchFn: typeof fetch = fetch): Promise<boolean> {
+  const obj = googleObject(cfg, p);
+  return googlePatch(cfg, obj.id, { header: obj.header, subheader: obj.subheader, textModulesData: obj.textModulesData, barcode: obj.barcode }, fetchFn);
+}
+
+const classesDone = new Set<string>();
+/**
+ * Link "Dodaj u Google Wallet" kako ga Google preporučuje: klasa i kartica se prvo spreme preko API-ja,
+ * a u link ide samo ID kartice (kratak link, i postojeća kartica dobije svježe podatke).
+ * Ako API ne uspije, link nosi cijelu karticu (dulji, ali radi).
+ */
+export async function googleSaveLink(cfg: GoogleWalletCfg, p: PassData, now = new Date(), fetchFn: typeof fetch = fetch): Promise<string> {
+  try {
+    const classId = googleClassId(cfg, p.slug);
+    if (!classesDone.has(`${cfg.clientEmail}|${classId}`)) {
+      const c = await googleCall(cfg, fetchFn, 'POST', '/genericClass', { id: classId });
+      if (!c.ok && c.status !== 409) throw new Error(`klasa: ${c.status}`);
+      classesDone.add(`${cfg.clientEmail}|${classId}`);
+    }
+    const obj = googleObject(cfg, p);
+    const o = await googleCall(cfg, fetchFn, 'POST', '/genericObject', obj);
+    if (o.status === 409) await googlePatch(cfg, obj.id, obj, fetchFn);
+    else if (!o.ok) throw new Error(`kartica: ${o.status}`);
+    const jwt = signRs256({
+      iss: cfg.clientEmail, aud: 'google', typ: 'savetowallet', iat: Math.floor(now.getTime() / 1000), origins: cfg.origins,
+      payload: { genericObjects: [{ id: obj.id }] },
+    }, cfg.privateKeyPem);
+    return `https://pay.google.com/gp/v/save/${jwt}`;
+  } catch (e: any) {
+    console.error('[wallet] Google API nije uspio, link nosi cijelu karticu:', String(e?.message ?? e).slice(0, 200));
+    return googleSaveUrl(cfg, p, now);
+  }
 }
 
 const rgb = (hex: string) => `rgb(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)})`;

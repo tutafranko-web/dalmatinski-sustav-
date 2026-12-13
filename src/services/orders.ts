@@ -15,6 +15,8 @@ export const SUGGESTED_TAGS = [
 ] as const;
 
 export const SPECIALS_CATEGORY = 'Ponuda dana';
+/** stope PDV-a u Hrvatskoj */
+export const VAT_RATES = [0, 5, 13, 25];
 
 export interface MenuItemInput {
   category: string;
@@ -33,7 +35,10 @@ export interface MenuItemInput {
 function cleanTags(tags: unknown): string[] {
   if (tags === undefined || tags === null) return [];
   if (!Array.isArray(tags) || tags.length > 12) throw new AppError(400, 'bad_tags', 'Oznake: popis od najviše 12');
-  return [...new Set(tags.map((t) => String(t).trim().toLowerCase().slice(0, 30)).filter(Boolean))];
+  const out = [...new Set(tags.map((t) => String(t).trim().toLowerCase().slice(0, 30)).filter(Boolean))];
+  // oznaka ide u panel i meni: samo slova, brojke, razmak i crtica
+  if (out.some((t) => !/^[\p{L}\p{N}][\p{L}\p{N} '’.-]*$/u.test(t))) throw new AppError(400, 'bad_tags', 'Oznake: samo slova, brojke, razmak i crtica');
+  return out;
 }
 
 export function validateMenuItem(m: MenuItemInput) {
@@ -43,6 +48,7 @@ export function validateMenuItem(m: MenuItemInput) {
   const bad = (m.allergens ?? []).filter((a) => !EU_ALLERGENS.includes(a as any));
   if (bad.length) throw new AppError(400, 'bad_allergen', `Nepoznati alergeni: ${bad.join(', ')}`);
   if (m.special_on != null && !isValidDate(String(m.special_on))) throw new AppError(400, 'bad_date', 'Datum ponude dana: GGGG-MM-DD');
+  if (m.vat_rate !== undefined && !VAT_RATES.includes(Number(m.vat_rate))) throw new AppError(400, 'bad_vat', `PDV: ${VAT_RATES.join(', ')} %`);
 }
 
 export async function upsertMenuItem(db: Db, restaurantId: number, m: MenuItemInput, id?: number) {
@@ -103,7 +109,8 @@ export async function copySpecials(db: Db, restaurantId: number, from: string, t
   const { rows } = await db.query(
     `insert into menu_items (restaurant_id, category, name, description, price_cents, vat_rate, allergens, available, sort, tags, special_on)
      select restaurant_id, category, name, description, price_cents, vat_rate, allergens, true, sort, tags, $3::date
-       from menu_items where restaurant_id = $1 and special_on = $2 and archived_at is null
+       from menu_items s where restaurant_id = $1 and special_on = $2 and archived_at is null
+        and not exists (select 1 from menu_items x where x.restaurant_id = $1 and x.special_on = $3 and x.archived_at is null and x.name = s.name)
      returning id`,
     [restaurantId, from, to],
   );
@@ -179,7 +186,7 @@ export async function placeOrder(
 
 export async function openOrders(db: Db, restaurantId: number) {
   const orders = (await db.query(
-    `select o.*, t.label as table_label, lc.code as card_code, lc.display_name as card_name, lc.visits as card_visits, lc.redeemed as card_redeemed
+    `select o.*, t.label as table_label, lc.code as card_code, lc.display_name as card_name, lc.visits as card_visits, lc.redeemed as card_redeemed, lc.stamps as card_stamps
        from orders o join dining_tables t on t.id = o.table_id left join loyalty_cards lc on lc.id = o.loyalty_card_id
       where o.restaurant_id = $1 and o.status in ('new','accepted') order by o.created_at`, [restaurantId])).rows;
   for (const o of orders) {

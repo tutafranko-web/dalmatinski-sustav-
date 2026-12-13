@@ -63,4 +63,6 @@ export interface Deps {
   now: () => Date;
   /** Google Wallet i Apple Wallet; bez ključeva gost ima samo web karticu */
   wallet?: WalletCfg | null;
+  /** za Google Wallet API; u testovima lažni */
+  fetch?: typeof fetch;
 }

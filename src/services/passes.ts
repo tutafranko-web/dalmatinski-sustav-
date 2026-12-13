@@ -4,7 +4,7 @@ import type { Deps } from '../deps.js';
 import type { CardRow } from './loyalty.js';
 import { cardView } from './loyalty.js';
 import type { Reservation, Restaurant } from './types.js';
-import { googleRefresh, PASS_TEXT, type PassData } from './wallet.js';
+import { googleObjectId, googlePatch, googleRefresh, PASS_TEXT, type PassData } from './wallet.js';
 
 const LOCALE = { hr: 'hr-HR', en: 'en-GB', de: 'de-DE' } as const;
 export type Lang = keyof typeof LOCALE;
@@ -51,11 +51,26 @@ export function syncWalletCards(db: Db, deps: Deps, cards: CardRow[]): void {
     for (const c of cards) {
       try {
         const r = (await db.query<Restaurant>('select * from restaurants where id = $1', [c.restaurant_id])).rows[0];
-        const lang = passLang((await db.query('select language from guests where id = $1', [c.guest_id])).rows[0]?.language);
-        await googleRefresh(g, cardPass(deps, r, c, lang));
+        await googleRefresh(g, cardPass(deps, r, c, passLang(c.lang)), deps.fetch ?? fetch);
       } catch (e: any) {
         console.error('[wallet] Google kartica nije osvježena:', String(e?.message ?? e).slice(0, 200));
       }
+    }
+  })();
+}
+
+/** Rezervacija spremljena u Google Wallet: novi termin nakon izmjene, neaktivna nakon otkaza. Apple karticu gost preuzme ponovno. */
+export function syncReservationPass(db: Db, deps: Deps, r: Restaurant, res: Reservation): void {
+  const g = deps.wallet?.google;
+  if (!g) return;
+  void (async () => {
+    try {
+      const guest = (await db.query('select name, language from guests where id = $1', [res.guest_id])).rows[0];
+      const pass = reservationPass(deps, r, res, guest?.name ?? '', passLang(guest?.language));
+      if (['cancelled', 'expired', 'no_show'].includes(res.status)) await googlePatch(g, googleObjectId(g, pass), { state: 'INACTIVE' }, deps.fetch ?? fetch);
+      else await googleRefresh(g, pass, deps.fetch ?? fetch);
+    } catch (e: any) {
+      console.error('[wallet] Google rezervacija nije osvježena:', String(e?.message ?? e).slice(0, 200));
     }
   })();
 }

@@ -29,7 +29,7 @@ Jedan server služi više restorana (svaki ima svoj `slug` i ključ za panel).
 | QR meni po stolu `/m/TOKEN`: narudžba s košaricom, poziv konobara, račun, skrivanje jela po alergenima, alergeni i kategorije na jeziku gosta | ✅ testirano u pregledniku |
 | AI konobar u QR meniju: preporuke iz menija i ponude dana po želji gosta, stavke s gumbom Dodaj ([upute](docs/wallet-i-ai-konobar.md)) | ✅ testirano s lažnim modelom, izgled u pregledniku |
 | Ponuda dana: konobar je upisuje ručno ili jednom porukom (AI pretvori u stavke, pregled prije spremanja), vrijedi samo taj dan | ✅ testirano |
-| Kartica gosta i nagrade (svaki N-ti posjet): web kartica `/k/KOD`, Google Wallet i Apple Wallet; rezervacija u Wallet | ✅ testirano s probnim ključevima; s pravim Google i Apple računom nije |
+| Kartica gosta i nagrade (svaki N-ti posjet, posjet upisuje konobar): web kartica `/k/KOD`, Google Wallet i Apple Wallet; rezervacija u Wallet (Google se osvježi nakon izmjene) | ✅ testirano s probnim ključevima; s pravim Google i Apple računom nije |
 | Fiskalizacija (ZKI, potpis, CIS, naknadna dostava) | ⚠️ testirano lokalno, **nije** testirano na CIS demo okolini |
 
 **Nije isprobano s pravim servisima** (treba tvoje ključeve): Anthropic, Retell, Meta/WhatsApp, Stripe, SMTP, CIS, Google Wallet, Apple Wallet.
@@ -46,7 +46,7 @@ npm start            # bez DATABASE_URL koristi bazu u memoriji + demo restoran
 - Panel: http://localhost:3000/admin (oznaka `demo-konoba`, ključ `demo-key`)
 - QR meni: http://localhost:3000/m/demo-qr-3
 - Kartica gosta: http://localhost:3000/k/DEMKARTAMP
-- Testovi: `npm test` (101 test) · provjera tipova: `npm run typecheck`
+- Testovi: `npm test` (104 testa) · provjera tipova: `npm run typecheck`
 
 Demo restoran ima današnje rezervacije oko trenutnog vremena, 30 dana povijesti za statistiku i par otvorenih narudžbi, pa je dobar za prezentacije. Imena i brojevi su izmišljeni.
 

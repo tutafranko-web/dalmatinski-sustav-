@@ -15,13 +15,14 @@
   - **„Rasprodano”** sakrije jelo gostima bez brisanja.
 - **Oznake okusa** (slatko, osvježavajuće, bezalkoholno, lagano…) upisuju se uz svako jelo u Meniju. Po njima AI konobar preporučuje.
 - **Kartica i nagrade:** Postavke → „Kartica gosta i nagrade”, npr. svaki 5. posjet desert gratis. Kad upišete 0, kartica i dalje radi, samo bez nagrade.
-  - **Kad se posjet broji:** kad rezervacija tog gosta završi ili kad ga konobar upiše.
+  - **Kad se posjet broji:** samo kad ga konobar upiše, kao pečat na papirnatoj kartici. Rezervacije se kartici ne pripisuju same: kontakt na kartici nije potvrđen, pa bi netko s tuđim brojem inače skupljao tuđe posjete.
   - **Gdje konobar upisuje posjet:**
     - na narudžbi stola (gumb „Zapiši posjet”);
     - u Gostima (pretraga po kodu kartice);
     - skeniranjem gostove kartice mobitelom na kojem je prijavljen u panel.
-  - **Ograničenje:** konobar može upisati najviše jedan posjet dnevno.
-  - **Odakle se broji:** posjeti se broje od dana izdavanja kartice. Tko zna tuđi broj ne vidi tuđe ime iz baze ni stare posjete. Za isti kontakt ne može se napraviti druga kartica.
+  - **Ograničenje:** najviše jedan posjet po radnom danu. Radni dan traje do 4 ujutro, pa u 1 h iza ponoći to je još ista večer. Isto vrijedi za ponudu dana: ne nestaje u ponoć dok kuhinja radi.
+  - **Nagrada:** broje se pečati od zadnje iskorištene nagrade. Kad vlasnik promijeni pravilo (npr. s 5 na 10), gostu se ništa ne zaključa. Dvostruki klik na „Iskoristi nagradu” skida samo jednu.
+  - **Privatnost:** kartica pokazuje samo ime koje je gost upisao i posjete na toj kartici. Tko zna tuđi broj ne vidi tuđe ime iz baze ni tuđe posjete. Gost s istim kontaktom može imati više kartica, a sustav nikome ne odgovara „za ovaj broj kartica već postoji”.
 
 ## Uključivanje (upisuje se u `.env` na serveru, nikad u git)
 
@@ -51,7 +52,7 @@ Model je isti kao za chat (`ANTHROPIC_MODEL`). Prije prave upotrebe usporedi `cl
 5. **Prva kartica u demo načinu:** dok je račun u demo načinu, karticu mogu spremiti samo testni korisnici dodani u konzoli. Klasa (po jedna za restoran, `ISSUER.opsis-SLUG`) nastaje kad netko prvi put spremi karticu.
 6. **Javni pristup:** u konzoli zatraži objavu (publishing access). Tek nakon Googleovog odobrenja karticu mogu spremiti svi gosti.
 
-Spremljena Google kartica sama se osvježi kad se broj posjeta promijeni. Gumb „Dodaj u Google Wallet” je Googleov službeni gumb (`public/wallet/google-*.svg`) i ne smije se mijenjati.
+Kartica se prvo spremi preko Googleovog API-ja, a u link ide samo njen ID: tako Google preporučuje i link ostaje kratak. Ako API ne odgovori, link nosi cijelu karticu. Spremljena Google kartica sama se osvježi kad se broj posjeta promijeni. Rezervacija u Google Walletu dobije novi termin nakon izmjene, a nakon otkaza postaje neaktivna. Gumb „Dodaj u Google Wallet” je Googleov službeni gumb (`public/wallet/google-*.svg`) i ne smije se mijenjati.
 
 ### Apple Wallet
 

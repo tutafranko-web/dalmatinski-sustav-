@@ -15,7 +15,7 @@ const ALLERGENS = ['gluten', 'rakovi', 'jaja', 'riba', 'kikiriki', 'soja', 'mlij
 const RAMP = ['#e3eee9', '#bfd9cf', '#8fbfae', '#5e9f8a', '#357e69', '#1e4d43'];
 /** oznake po kojima AI konobar preporučuje ("pije mi se nešto slatko") */
 const TAGS = ['slatko', 'kiselo', 'gorko', 'ljuto', 'osvježavajuće', 'lagano', 'zasitno', 'bezalkoholno', 'alkoholno', 'toplo', 'hladno', 'vegansko', 'vegetarijansko', 'domaće', 'za djecu', 'preporuka kuće', 'sezonsko'];
-const chipChecks = (name, list, sel) => list.map((a) => `<label><input type="checkbox" name="${name}" value="${a}" ${sel.includes(a) ? 'checked' : ''}><span>${a}</span></label>`).join('');
+const chipChecks = (name, list, sel) => list.map((a) => `<label><input type="checkbox" name="${esc(name)}" value="${esc(a)}" ${sel.includes(a) ? 'checked' : ''}><span>${esc(a)}</span></label>`).join('');
 const BASE_TITLE = document.title;
 
 /** hrvatska množina: 1 gost, 2 gosta, 5 gostiju */
@@ -601,14 +601,14 @@ function renderOrders() {
       <div><span class="pill ${o.status === 'new' ? 'st-pending_guarantee' : 'st-confirmed'}">${o.status === 'new' ? 'novo' : 'prihvaćeno'}</span> <b>${KIND[o.kind]}</b> <span class="small muted">u ${hm(o.created_at)}</span></div>
       ${o.items.length ? `<ul>${o.items.map((i) => `<li><b>${i.qty}×</b> ${esc(i.name)}</li>`).join('')}</ul><div class="tot">ukupno ${eur(o.total_cents)}</div>` : ''}
       ${o.notes ? `<div class="nt">✎ ${esc(o.notes)}</div>` : ''}
-      ${o.card_code ? `<div class="ordcard">★ Kartica: <b>${esc(o.card_name)}</b> · ${loyLine(o.card_visits, o.card_redeemed)}<button class="btn btn-s" data-visit="${esc(o.card_code)}">Zapiši posjet</button></div>` : ''}
+      ${o.card_code ? `<div class="ordcard">★ Kartica: <b>${esc(o.card_name)}</b> · ${loyLine(o.card_visits, o.card_stamps)}<button class="btn btn-s" data-visit="${esc(o.card_code)}">Zapiši posjet</button></div>` : ''}
       <div class="acts-big">${o.status === 'new' ? `<button class="btn btn-p" data-o="${o.id}" data-s="accepted">Prihvati</button>` : ''}
         <button class="btn ${o.status === 'new' ? '' : 'btn-p'}" data-o="${o.id}" data-s="served">${o.kind === 'order' ? 'Posluženo' : 'Riješeno'}</button>
         <button class="btn btn-ghost btn-danger" data-o="${o.id}" data-s="cancelled">Poništi</button></div></div>`;
   }).join('');
   el.querySelectorAll('[data-visit]').forEach((b) => b.onclick = guard(async () => {
     const c = await post(`/loyalty/${b.dataset.visit}/visit`);
-    toast(`Posjet zapisan: ${c.name}, ${loyLine(c.visits, c.redeemed)}.`); await pollOrders();
+    toast(`Posjet zapisan: ${c.name}${c.program ? `, ${c.program.rewards_available ? 'nagrada spremna' : `${c.program.progress} / ${c.program.every}`}` : ''}.`); await pollOrders();
   }));
   el.querySelectorAll('[data-o]').forEach((b) => b.onclick = guard(async () => {
     if (b.dataset.s === 'cancelled' && !confirm('Poništiti ovaj zahtjev?')) return;
@@ -649,8 +649,8 @@ async function openGuest(g) {
       <div class="field"><span>Oznake</span><div class="tags-edit" id="gTags"></div></div>
       <label class="field"><span>Bilješka</span><textarea name="notes" rows="3" maxlength="1000">${esc(g.notes)}</textarea></label>
       <div><button class="btn btn-p">Spremi</button></div></form>
-    ${g.card_code ? `<div class="dr-sec"><h4>Kartica gosta</h4><div class="ordcard">★ <span class="mono">${esc(g.card_code)}</span> · ${loyLine(g.card_visits, g.card_redeemed)}</div>
-      <div class="acts-big"><button class="btn btn-p" id="gVisit">Zapiši današnji posjet</button>${loyReady(g.card_visits, g.card_redeemed) ? '<button class="btn" id="gRedeem">Iskoristi nagradu</button>' : ''}
+    ${g.card_code ? `<div class="dr-sec"><h4>Kartica gosta</h4><div class="ordcard">★ <span class="mono">${esc(g.card_code)}</span> · ${loyLine(g.card_visits, g.card_stamps)}</div>
+      <div class="acts-big"><button class="btn btn-p" id="gVisit">Zapiši današnji posjet</button>${loyReady(g.card_stamps) ? '<button class="btn" id="gRedeem">Iskoristi nagradu</button>' : ''}
       <a class="btn" href="/k/${esc(g.card_code)}" target="_blank" rel="noopener">Otvori karticu</a></div></div>` : ''}
     <div class="dr-sec"><h4>Kontakt</h4><dl class="facts"><dt>Mobitel</dt><dd>${g.phone ? `<a href="tel:${esc(g.phone)}">${esc(g.phone)}</a>` : '–'}</dd><dt>Email</dt><dd>${esc(g.email || '–')}</dd>
       <dt>Bio</dt><dd>${g.visits}×</dd><dt>Nije došao</dt><dd>${g.no_shows}×</dd></dl></div>
@@ -714,12 +714,13 @@ LOADERS.menu = guard(loadMenu);
 // =====================================================================
 let SP = { today: null, ai: false, items: [] }, SP_DAY = 0;
 const spDate = () => (SP.today ? addDays(SP.today, SP_DAY) : todayStr());
-const loyLine = (visits, redeemed) => {
+/** stanje kartice: pečati od zadnje nagrade; bez programa samo broj posjeta */
+const loyLine = (visits, stamps) => {
   const every = SET?.loyalty_every || 0;
   if (!every) return `${visits} ${pl(visits, 'posjet', 'posjeta', 'posjeta')}`;
-  return loyReady(visits, redeemed) ? '<b style="color:var(--ulje-tamno)">nagrada spremna</b>' : `${visits % every} / ${every}`;
+  return loyReady(stamps) ? '<b style="color:var(--ulje-tamno)">nagrada spremna</b>' : `${stamps % every} / ${every}`;
 };
-const loyReady = (visits, redeemed) => (SET?.loyalty_every || 0) > 0 && Math.floor(visits / SET.loyalty_every) - redeemed > 0;
+const loyReady = (stamps) => (SET?.loyalty_every || 0) > 0 && stamps >= SET.loyalty_every;
 const euroToCents = (v) => { const c = Math.round(Number(String(v ?? '').replace(/\s|€/g, '').replace(',', '.')) * 100); return Number.isFinite(c) && c >= 0 ? c : null; };
 
 async function loadSpecials() {

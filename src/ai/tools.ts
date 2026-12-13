@@ -6,7 +6,7 @@ import {
   cancelReservation, createReservation, findUpcomingByPhone, modifyReservation, getByCode, verifyGuest,
 } from '../services/reservations.js';
 import { AppError, type Restaurant } from '../services/types.js';
-import { toMinutes, utcToLocal } from '../time.js';
+import { serviceDate, toMinutes, utcToLocal } from '../time.js';
 import { formatEur } from '../services/messages.js';
 
 const DAYS_HR = ['', 'ponedjeljak', 'utorak', 'srijeda', 'četvrtak', 'petak', 'subota', 'nedjelja'];
@@ -98,7 +98,7 @@ async function restaurantInfo(db: Db, r: Restaurant, now: Date) {
     await db.query(
       `select category, name, price_cents, allergens, tags, special_on from menu_items where restaurant_id = $1 and available and archived_at is null
         and (special_on is null or special_on = $2) order by (special_on is null), sort, id`,
-      [r.id, utcToLocal(now, r.timezone).date],
+      [r.id, serviceDate(now, r.timezone)],
     )
   ).rows.map((m: any) => ({
     category: m.special_on ? 'Ponuda dana (samo danas)' : m.category, name: m.name.hr ?? Object.values(m.name)[0], name_en: m.name.en,

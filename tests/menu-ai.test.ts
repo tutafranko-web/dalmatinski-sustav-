@@ -78,6 +78,29 @@ describe('ponuda dana', () => {
     expect((await app.inject({ method: 'DELETE', url: `/api/admin/konoba-test/specials/${sp.id}`, headers: staff })).json().result).toBe('deleted');
   });
 
+  it('PDV samo hrvatske stope, oznake bez HTML-a, ponuda vrijedi i iza ponoći, "ista kao jučer" ne udvostručuje', async () => {
+    const { app, staff, setNow } = await app0();
+    const sp = (p: any) => app.inject({ method: 'POST', url: '/api/admin/konoba-test/specials', headers: staff, payload: { name: { hr: 'Fritule' }, price_cents: 500, ...p } });
+    expect((await sp({ vat_rate: 'abc' })).json().error).toBe('bad_vat');
+    expect((await sp({ vat_rate: 7 })).json().error).toBe('bad_vat');
+    expect((await sp({ tags: ['<img src=x onerror=alert(1)>'] })).json().error).toBe('bad_tags');
+    expect((await app.inject({ method: 'POST', url: '/api/admin/konoba-test/menu', headers: H,
+      payload: { category: 'Deserti', name: { hr: 'X' }, price_cents: 1, tags: ['<svg onload=x>'] } })).json().error).toBe('bad_tags');
+    const ok = (await sp({ tags: ['slatko', 'preporuka kuće'], vat_rate: 13 })).json();
+    expect(ok.tags).toEqual(['slatko', 'preporuka kuće']);
+
+    // 01:30 lokalno: kuhinja još radi jučerašnju večer, ponuda vrijedi i naručuje se
+    setNow(new Date('2026-07-10T23:30:00Z'));
+    expect((await app.inject({ url: '/api/qr/qr1' })).json().menu[0]).toMatchObject({ name: { hr: 'Fritule' }, special: true });
+    expect((await app.inject({ method: 'POST', url: '/api/qr/qr1/orders', payload: { items: [{ menu_item_id: ok.id, qty: 1 }] } })).statusCode).toBe(201);
+
+    setNow(new Date('2026-07-11T08:00:00Z'));
+    expect((await app.inject({ url: '/api/qr/qr1' })).json().menu.some((m: any) => m.special)).toBe(false);
+    const copy = () => app.inject({ method: 'POST', url: '/api/admin/konoba-test/specials/copy', headers: staff, payload: { from: '2026-07-10' } }).then((r: any) => r.json().copied);
+    expect(await copy()).toBe(1);
+    expect(await copy()).toBe(0);
+  });
+
   it('brzi unos: AI pretvori poruku u stavke, cijenu ne izmišlja, nepoznate alergene odbaci', async () => {
     const llm = scriptedLLM([toolUse('ponuda_dana', { items: [
       { name_hr: 'Brudet od škarpine', name_en: 'Scorpion fish stew', name_de: 'Drachenkopf-Eintopf', price_eur: 22, allergens: ['riba', 'izmišljeno'], tags: ['Domaće'] },
@@ -136,51 +159,88 @@ describe('AI konobar u QR meniju', () => {
 });
 
 describe('kartica gosta', () => {
-  it('gost je otvori sa stola; posjeti se broje od tada; nagrada svaki treći posjet', async () => {
+  it('gost je otvori sa stola; posjet upisuje konobar jednom po radnom danu; nagrada svaki treći', async () => {
     const { app, staff, db, setNow } = await app0();
+    const visit = (code: string) => app.inject({ method: 'POST', url: `/api/admin/konoba-test/loyalty/${code}/visit`, headers: staff });
+    const redeem = (code: string) => app.inject({ method: 'POST', url: `/api/admin/konoba-test/loyalty/${code}/redeem`, headers: staff });
     const c = await app.inject({ method: 'POST', url: '/api/qr/qr1/card', payload: { name: 'Ana', phone: '098 123 4567', language: 'hr' } });
     expect(c.statusCode).toBe(201);
     const card = c.json();
     expect(card).toMatchObject({ name: 'Ana', visits: 0, program: null, restaurant: { name: 'Konoba Test' } });
     expect(card.code).toMatch(/^[A-Z2-9]{10}$/);
-    expect((await app.inject({ method: 'POST', url: '/api/qr/qr1/card', payload: { name: 'Netko', phone: '+385981234567' } })).json().error).toBe('card_exists');
+    // isti kontakt: nova kartica, bez odgovora koji bi otkrio da gost već postoji
+    const other = await app.inject({ method: 'POST', url: '/api/qr/qr1/card', payload: { name: 'Netko', phone: '+385981234567' } });
+    expect(other.statusCode).toBe(201);
+    expect(other.json()).toMatchObject({ name: 'Netko', visits: 0 });
+    expect(other.json().code).not.toBe(card.code);
     expect((await app.inject({ method: 'POST', url: '/api/qr/qr1/card', payload: { name: 'Bez kontakta' } })).json().error).toBe('contact_required');
 
     await app.inject({ method: 'PUT', url: '/api/admin/konoba-test/settings', headers: H, payload: { loyalty_every: 3, loyalty_reward: 'desert gratis' } });
     expect((await app.inject({ method: 'PUT', url: '/api/admin/konoba-test/settings', headers: H, payload: { loyalty_every: -1 } })).statusCode).toBe(400);
 
-    // 1. posjet: rezervacija istog gosta završena
+    // završena rezervacija s istim brojem NE puni karticu: kontakt na kartici nije potvrđen
     const res = (await app.inject({ method: 'POST', url: '/api/admin/konoba-test/reservations', headers: H,
       payload: { name: 'Ana', phone: '0981234567', partySize: 2, date: '2026-07-10', time: '13:00' } })).json();
     await app.inject({ method: 'POST', url: `/api/admin/konoba-test/reservations/${res.id}/status`, headers: H, payload: { status: 'completed' } });
-    // 2. posjet: konobar upiše, drugi put isti dan ne može
-    const v = await app.inject({ method: 'POST', url: `/api/admin/konoba-test/loyalty/${card.code}/visit`, headers: staff });
-    expect(v.json()).toMatchObject({ visits: 2, program: { every: 3, progress: 2, rewards_available: 0 } });
-    expect((await app.inject({ method: 'POST', url: `/api/admin/konoba-test/loyalty/${card.code}/visit`, headers: staff })).json().error).toBe('already_today');
-    expect((await app.inject({ method: 'POST', url: `/api/admin/konoba-test/loyalty/${card.code}/redeem`, headers: staff })).json().error).toBe('no_reward');
-    // 3. posjet sutra → nagrada
+    expect((await app.inject({ url: `/api/k/${card.code}` })).json().visits).toBe(0);
+
+    // 1. posjet; drugi isti radni dan ne može, ni iza ponoći (01:30 je još jučerašnja večer)
+    expect((await visit(card.code)).json()).toMatchObject({ visits: 1, program: { every: 3, progress: 1, rewards_available: 0 } });
+    expect((await visit(card.code)).json().error).toBe('already_today');
+    setNow(new Date('2026-07-10T23:30:00Z'));
+    expect((await visit(card.code)).json().error).toBe('already_today');
     setNow(new Date('2026-07-11T10:00:00Z'));
-    await app.inject({ method: 'POST', url: `/api/admin/konoba-test/loyalty/${card.code}/visit`, headers: staff });
+    expect((await visit(card.code)).json().visits).toBe(2);
+    expect((await redeem(card.code)).json().error).toBe('no_reward');
+    setNow(new Date('2026-07-12T10:00:00Z'));
+    expect((await visit(card.code)).json().program).toMatchObject({ progress: 0, rewards_available: 1 });
+
+    // dvostruki klik na "Iskoristi nagradu" skine samo jednu
+    const both = await Promise.all([redeem(card.code), redeem(card.code)]);
+    expect(both.map((r: any) => r.statusCode).sort()).toEqual([200, 409]);
     const pub = (await app.inject({ url: `/api/k/${card.code.toLowerCase()}` })).json();
-    expect(pub).toMatchObject({ visits: 3, program: { reward: 'desert gratis', progress: 0, rewards_available: 1 }, wallet: { google: false, apple: false } });
+    expect(pub).toMatchObject({ visits: 3, redeemed: 1, program: { reward: 'desert gratis', progress: 0, rewards_available: 0 }, wallet: { google: false, apple: false } });
     expect(JSON.stringify(pub)).not.toContain('098');
-    const red = (await app.inject({ method: 'POST', url: `/api/admin/konoba-test/loyalty/${card.code}/redeem`, headers: staff })).json();
-    expect(red.program.rewards_available).toBe(0);
+
+    // vlasnik promijeni pravilo: pečati od zadnje nagrade vrijede, nagrada ne zapne
+    setNow(new Date('2026-07-13T10:00:00Z'));
+    await visit(card.code);
+    await app.inject({ method: 'PUT', url: '/api/admin/konoba-test/settings', headers: H, payload: { loyalty_every: 2 } });
+    setNow(new Date('2026-07-14T10:00:00Z'));
+    expect((await visit(card.code)).json()).toMatchObject({ visits: 5, program: { every: 2, rewards_available: 1 } });
 
     // narudžba s karticom: konobar vidi tko je; kartica se nalazi i pretragom gostiju po kodu
     await app.inject({ method: 'POST', url: '/api/qr/qr1/orders', payload: { kind: 'call_waiter', card_code: card.code } });
-    expect((await app.inject({ url: '/api/admin/konoba-test/orders', headers: staff })).json()[0]).toMatchObject({ card_name: 'Ana', card_visits: 3, card_code: card.code });
+    expect((await app.inject({ url: '/api/admin/konoba-test/orders', headers: staff })).json()[0]).toMatchObject({ card_name: 'Ana', card_stamps: 2, card_code: card.code });
     const found = (await app.inject({ url: `/api/admin/konoba-test/guests?q=${card.code}`, headers: staff })).json();
     expect(found).toHaveLength(1);
-    expect(found[0]).toMatchObject({ card_code: card.code, card_visits: 3, card_redeemed: 1 });
 
-    // tuđi restoran ne vidi karticu; GDPR brisanje briše i karticu
+    // GDPR brisanje briše i kartice tog kontakta
     expect((await app.inject({ url: '/k/' + card.code })).statusCode).toBe(200);
     await app.inject({ method: 'POST', url: '/api/admin/konoba-test/guests/anonymize', headers: H, payload: { phone: '0981234567' } });
     expect((await app.inject({ url: `/api/k/${card.code}` })).statusCode).toBe(404);
     expect((await db.query('select count(*)::int as n from loyalty_cards')).rows[0].n).toBe(0);
   });
 });
+
+/** Lažni Google: token, klasa, kartica; bilježi pozive. */
+function fakeGoogle(opts: { objectStatus?: number; fail?: boolean } = {}) {
+  const calls: { method: string; url: string; body: any }[] = [];
+  const fn = (async (url: any, init: any = {}) => {
+    const u = String(url), method = init.method ?? 'GET';
+    let body: any = init.body;
+    try { body = JSON.parse(init.body); } catch { /* form */ }
+    calls.push({ method, url: u, body });
+    if (opts.fail) throw new Error('mreža ne radi');
+    if (u.startsWith('https://oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+    if (method === 'POST' && u.endsWith('/genericClass')) return new Response('{}', { status: 200 });
+    if (method === 'POST' && u.endsWith('/genericObject')) return new Response('{}', { status: opts.objectStatus ?? 200 });
+    if (method === 'PATCH') return new Response('{}', { status: 200 });
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  return { fn, calls };
+}
+const until = async (cond: () => boolean) => { for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 10)); };
 
 function testCert(cn: string) {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
@@ -196,29 +256,71 @@ function testCert(cn: string) {
 }
 
 describe('Wallet', () => {
-  it('Google: potpisani link za spremanje kartice gosta; bez ključeva 404', async () => {
+  it('Google: kartica se spremi preko API-ja, a link nosi samo njen ID; bez ključeva 404', async () => {
     const { app, deps } = await app0();
     const code = (await app.inject({ method: 'POST', url: '/api/qr/qr1/card', payload: { name: 'Ana', email: 'ana@example.com', language: 'de' } })).json().code;
     expect((await app.inject({ url: `/k/${code}/google` })).json().error).toBe('wallet_disabled');
 
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
     deps.wallet = { google: { issuerId: '3388000000012345678', clientEmail: 'wallet@projekt.iam.gserviceaccount.com', privateKeyPem: privateKey, origins: ['https://app.test'] } };
+    const g = fakeGoogle();
+    deps.fetch = g.fn;
+    const objId = `3388000000012345678.card-konoba-test-${code}`;
     const r = await app.inject({ url: `/k/${code}/google?lang=de` });
     expect(r.statusCode).toBe(302);
     const jwt = String(r.headers.location).replace('https://pay.google.com/gp/v/save/', '');
+    expect(jwt.length).toBeLessThan(800);
     const [h, p, s] = jwt.split('.');
     expect(verify('RSA-SHA256', Buffer.from(`${h}.${p}`), publicKey, Buffer.from(s, 'base64url'))).toBe(true);
     const claims = JSON.parse(Buffer.from(p, 'base64url').toString());
     expect(claims).toMatchObject({ iss: 'wallet@projekt.iam.gserviceaccount.com', aud: 'google', typ: 'savetowallet', origins: ['https://app.test'] });
-    expect(claims.payload.genericClasses).toEqual([{ id: '3388000000012345678.opsis-konoba-test' }]);
-    const obj = claims.payload.genericObjects[0];
-    expect(obj).toMatchObject({
-      id: `3388000000012345678.card-konoba-test-${code}`, classId: '3388000000012345678.opsis-konoba-test', state: 'ACTIVE',
+    expect(claims.payload).toEqual({ genericObjects: [{ id: objId }] });
+    const posted = g.calls.find((c) => c.method === 'POST' && c.url.endsWith('/genericObject'))!.body;
+    expect(posted).toMatchObject({
+      id: objId, classId: '3388000000012345678.opsis-konoba-test', state: 'ACTIVE',
       header: { defaultValue: { language: 'de', value: 'Ana' } }, subheader: { defaultValue: { language: 'de', value: 'Gästekarte' } },
       barcode: { type: 'QR_CODE', value: `https://app.test/k/${code}`, alternateText: code },
       logo: { sourceUri: { uri: 'https://app.test/static/wallet/logo-660.png' } },
     });
-    expect(obj.textModulesData[0]).toEqual({ id: 'visits', header: 'Besuche', body: '0' });
+    expect(posted.textModulesData[0]).toEqual({ id: 'visits', header: 'Besuche', body: '0' });
+    expect(g.calls.find((c) => c.url.startsWith('https://oauth2.googleapis.com/token'))?.body).toBeTypeOf('string');
+
+    // kartica već postoji: podaci se osvježe, link opet nosi samo ID
+    const g2 = fakeGoogle({ objectStatus: 409 });
+    deps.fetch = g2.fn;
+    expect((await app.inject({ url: `/k/${code}/google` })).statusCode).toBe(302);
+    expect(g2.calls.some((c) => c.method === 'PATCH' && c.url.endsWith(`/genericObject/${encodeURIComponent(objId)}`))).toBe(true);
+
+    // novi posjet: spremljena kartica se osvježi na jeziku na kojem je spremljena
+    const g3 = fakeGoogle();
+    deps.fetch = g3.fn;
+    await app.inject({ method: 'POST', url: `/api/admin/konoba-test/loyalty/${code}/visit`, headers: H });
+    await until(() => g3.calls.some((c) => c.method === 'PATCH'));
+    const upd = g3.calls.find((c) => c.method === 'PATCH')!.body;
+    expect(upd.textModulesData[0]).toEqual({ id: 'visits', header: 'Besuche', body: '1' });
+
+    // Google API ne radi: link nosi cijelu karticu
+    deps.fetch = fakeGoogle({ fail: true }).fn;
+    const loc = String((await app.inject({ url: `/k/${code}/google` })).headers.location).replace('https://pay.google.com/gp/v/save/', '');
+    const full = JSON.parse(Buffer.from(loc.split('.')[1], 'base64url').toString());
+    expect(full.payload.genericClasses).toEqual([{ id: '3388000000012345678.opsis-konoba-test' }]);
+    expect(full.payload.genericObjects[0].id).toBe(objId);
+  });
+
+  it('Google: rezervacija se osvježi nakon izmjene, a nakon otkaza postaje neaktivna', async () => {
+    const { app, deps } = await app0();
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    deps.wallet = { google: { issuerId: '3388000000012345678', clientEmail: 'wallet@projekt.iam.gserviceaccount.com', privateKeyPem: privateKey, origins: ['https://app.test'] } };
+    const g = fakeGoogle();
+    deps.fetch = g.fn;
+    const b = (await app.inject({ method: 'POST', url: '/api/r/konoba-test/reservations', payload: { name: 'Marko', phone: '0911111111', partySize: 2, date: '2026-07-11', time: '20:00', language: 'en' } })).json();
+    const objUrl = `/genericObject/${encodeURIComponent(`3388000000012345678.reservation-konoba-test-${b.code}`)}`;
+    await app.inject({ method: 'POST', url: `/api/r/konoba-test/reservations/${b.code}/modify`, payload: { contact: '0911111111', time: '21:00' } });
+    await until(() => g.calls.some((c) => c.method === 'PATCH' && c.url.endsWith(objUrl)));
+    expect(g.calls.find((c) => c.method === 'PATCH' && c.url.endsWith(objUrl))!.body.textModulesData[0].body).toContain('21:00');
+    await app.inject({ method: 'POST', url: `/api/r/konoba-test/reservations/${b.code}/cancel`, payload: { contact: '0911111111' } });
+    await until(() => g.calls.some((c) => c.body?.state === 'INACTIVE'));
+    expect(g.calls.find((c) => c.body?.state === 'INACTIVE')!.url.endsWith(objUrl)).toBe(true);
   });
 
   it('Apple: .pkpass s manifestom i ispravnim potpisom; rezervacija samo uz kontakt', async () => {

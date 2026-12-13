@@ -5,7 +5,7 @@ import type { Deps, LLM } from '../deps.js';
 import { publicMenu } from '../services/orders.js';
 import { formatEur } from '../services/messages.js';
 import { AppError, type Restaurant } from '../services/types.js';
-import { utcToLocal } from '../time.js';
+import { serviceDate, utcToLocal } from '../time.js';
 import { inOrder } from './chatbot.js';
 
 const MAX_TOKENS = 700;
@@ -116,8 +116,7 @@ export async function menuChat(
 }
 
 async function turn(db: Db, deps: Deps, llm: LLM, r: Restaurant, table: { id: number; label: string }, externalId: string, text: string, lang: string): Promise<MenuChatResult> {
-  const today = utcToLocal(deps.now(), r.timezone).date;
-  const menu = await publicMenu(db, r.id, today);
+  const menu = await publicMenu(db, r.id, serviceDate(deps.now(), r.timezone));
   const byId = new Map(menu.map((m) => [m.id, m]));
   const row = (await db.query(
     `insert into chat_sessions (restaurant_id, channel, external_id) values ($1,'menu',$2)

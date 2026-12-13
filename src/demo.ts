@@ -226,8 +226,8 @@ export async function seedDemo(db: Db, now = new Date()) {
   // program vjernosti i dvije kartice: Marko je na 4. posjetu, Ivana ima spremnu nagradu (fiksni kodovi samo za demo)
   await db.query(`update restaurants set loyalty_every = 5, loyalty_reward = 'desert gratis' where id = $1`, [r.id]);
   const marko = (await db.query(
-    `insert into loyalty_cards (restaurant_id, guest_id, code, display_name, visits) values ($1,$2,'DEMKARTAMP','Marko',4) returning id`, [r.id, guests[0]],
+    `insert into loyalty_cards (restaurant_id, guest_id, code, display_name, visits, stamps) values ($1,$2,'DEMKARTAMP','Marko',4,4) returning id`, [r.id, guests[0]],
   )).rows[0];
-  await db.query(`insert into loyalty_cards (restaurant_id, guest_id, code, display_name, visits) values ($1,$2,'DEMKARTAVK','Ivana',5)`, [r.id, guests[3]]);
+  await db.query(`insert into loyalty_cards (restaurant_id, guest_id, code, display_name, visits, stamps) values ($1,$2,'DEMKARTAVK','Ivana',5,5)`, [r.id, guests[3]]);
   await db.query(`update orders set loyalty_card_id = $2 where restaurant_id = $1 and status = 'new' and kind = 'order'`, [r.id, marko.id]);
 }

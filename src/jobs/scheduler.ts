@@ -2,8 +2,6 @@ import type { Db } from '../db.js';
 import type { Deps } from '../deps.js';
 import { expirePending, notify } from '../services/reservations.js';
 import { processOutbox } from '../services/notifications.js';
-import { countReservationVisit } from '../services/loyalty.js';
-import { syncWalletCards } from '../services/passes.js';
 import type { Reservation, Restaurant } from '../services/types.js';
 
 /** Jedan krug pozadinskih poslova. Poziva se svake minute. */
@@ -12,16 +10,13 @@ export async function tick(db: Db, deps: Deps) {
   const expired = await expirePending(db, now);
 
   // automatski završi stolove koji sjede, sat nakon planiranog kraja
-  const done = (await db.query<{ guest_id: number }>(
+  await db.query(
     `with done as (
        update reservations set status = 'completed', updated_at = now() where status = 'seated' and end_at < $1 returning guest_id
-     ), g as (
-       update guests set visits = visits + 1 where id in (select guest_id from done)
      )
-     select guest_id from done`,
+     update guests set visits = visits + 1 where id in (select guest_id from done)`,
     [new Date(now.getTime() - 3600_000)],
-  )).rows;
-  if (done.length) syncWalletCards(db, deps, await countReservationVisit(db, done.map((d) => d.guest_id)));
+  );
 
   // podsjetnici: ~24 h prije, ali najranije 6 h nakon što je rezervacija napravljena (da ne stigne odmah uz potvrdu)
   const due = (

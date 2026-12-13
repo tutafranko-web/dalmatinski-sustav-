@@ -4,8 +4,7 @@ import type { Deps } from '../deps.js';
 import { findAvailability, freeTableAt, pickTable, tableBusy } from './availability.js';
 import { formatEur, lang, type MessageData, type MessageKind } from './messages.js';
 import { enqueueGuestMessage, type Channel } from './notifications.js';
-import { countReservationVisit } from './loyalty.js';
-import { syncWalletCards } from './passes.js';
+import { syncReservationPass } from './passes.js';
 import { AppError, type DiningTable, type Reservation, type ReservationStatus, type Restaurant } from './types.js';
 import { isValidDate, isValidTime, localToUtc, utcToLocal } from '../time.js';
 
@@ -244,6 +243,7 @@ export async function cancelReservation(db: Db, deps: Deps, r: Restaurant, code:
     await db.query<Reservation>(`update reservations set status = 'cancelled', updated_at = now() where id = $1 returning *`, [res.id])
   ).rows[0];
   await notify(db, deps, r, updated, 'cancellation');
+  syncReservationPass(db, deps, r, updated);
   return updated;
 }
 
@@ -280,6 +280,7 @@ export async function modifyReservation(
   });
   // kanali na koje je otišla obavijest o izmjeni (prazno = gostu se nema kamo poslati)
   const notified = await notify(db, deps, r, updated, 'modified');
+  syncReservationPass(db, deps, r, updated);
   return Object.assign(updated, { notified });
 }
 
@@ -332,8 +333,6 @@ export async function setStatus(db: Db, deps: Deps, r: Restaurant, id: number, s
   }
   if (status === 'completed' && res.status !== 'completed') {
     await db.query('update guests set visits = visits + 1 where id = $1', [res.guest_id]);
-    // kartica gosta: posjet više; Google kartica se osvježi u pozadini
-    syncWalletCards(db, deps, await countReservationVisit(db, [res.guest_id]));
   }
   return (
     await db.query<Reservation>(

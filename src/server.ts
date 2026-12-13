@@ -16,15 +16,15 @@ import { statsSummary } from './services/stats.js';
 import { qrSvg } from './services/qr.js';
 import { onWhatsAppStatus } from './services/notifications.js';
 import { AppError, type Restaurant } from './services/types.js';
-import { isValidDate, utcToLocal } from './time.js';
+import { isValidDate, serviceDate, utcToLocal } from './time.js';
 import { fallbackReply, runChat } from './ai/chatbot.js';
 import { executeTool } from './ai/tools.js';
 import {
   adminMenu, copySpecials, deleteMenuItem, listSpecials, openOrders, placeOrder, publicMenu, setOrderStatus, SPECIALS_CATEGORY, tableByQr, upsertMenuItem,
 } from './services/orders.js';
-import { adminCard, cardByCode, cardView, createCard, recordVisit, redeemReward } from './services/loyalty.js';
+import { adminCard, cardByCode, cardView, createCard, recordVisit, redeemReward, setCardLang } from './services/loyalty.js';
 import { cardPass, passLang, reservationPass, syncWalletCards } from './services/passes.js';
-import { applePkpass, googleSaveUrl, type PassData } from './services/wallet.js';
+import { applePkpass, googleSaveLink, type PassData } from './services/wallet.js';
 import { menuChat } from './ai/menu-assistant.js';
 import { parseSpecials } from './ai/specials-parser.js';
 import { issueInvoice } from './fiscal/invoices.js';
@@ -103,14 +103,15 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
   // AI konobar: najviše 60 poruka po stolu na sat (trošak), uz ograničenje po IP-u
   const tableChatLimit = rateLimiter(60, 3600_000);
   const cardLimit = rateLimiter(60, 60_000);
-  const today = (r: { timezone: string }) => utcToLocal(deps.now(), r.timezone).date;
+  // radni dan restorana (do 4 ujutro), ne kalendarski: ponuda dana ne nestaje u ponoć
+  const today = (r: { timezone: string }) => serviceDate(deps.now(), r.timezone);
   async function qrContext(token: string) {
     const t = await tableByQr(db, token);
     return { t, r: await getRestaurantBySlug(db, t.slug) };
   }
   /** Wallet kartica: Google = preusmjeravanje na spremanje, Apple = .pkpass datoteka. */
-  function sendPass(reply: any, kind: string, pass: PassData) {
-    if (kind === 'google' && deps.wallet?.google) return reply.redirect(googleSaveUrl(deps.wallet.google, pass, deps.now()), 302);
+  async function sendPass(reply: any, kind: string, pass: PassData) {
+    if (kind === 'google' && deps.wallet?.google) return reply.redirect(await googleSaveLink(deps.wallet.google, pass, deps.now(), deps.fetch ?? fetch), 302);
     if (kind === 'apple' && deps.wallet?.apple) {
       return reply.type('application/vnd.apple.pkpass')
         .header('content-disposition', `attachment; filename="${pass.kind === 'card' ? 'kartica' : 'rezervacija'}-${pass.serial}.pkpass"`)
@@ -289,7 +290,9 @@ export async function buildApp(db: Db, deps: Deps, opts: AppOptions = {}): Promi
   app.get('/k/:code/:kind', async (req: any, reply: any) => {
     cardLimit(req.ip);
     const { card, r } = await cardByCode(db, req.params.code);
-    return sendPass(reply, req.params.kind, cardPass(deps, r, card, passLang(req.query.lang)));
+    const lang = passLang(req.query.lang ?? card.lang);
+    await setCardLang(db, card, lang); // kartica se kasnije osvježava na jeziku na kojem je spremljena
+    return sendPass(reply, req.params.kind, cardPass(deps, r, { ...card, lang }, lang));
   });
 
   // rezervacija u Wallet: gost dokazuje tko je kontaktom s rezervacije (kao kod pregleda)

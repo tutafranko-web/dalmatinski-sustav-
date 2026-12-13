@@ -36,6 +36,15 @@ export function utcToLocal(instant: Date, timeZone: string) {
   return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}`, weekday: wd };
 }
 
+/**
+ * Radni dan restorana: traje do 4 ujutro po lokalnom vremenu. U 1 h iza ponoći još je jučerašnja večer:
+ * ponuda dana vrijedi i konobar ne može upisati drugi posjet za isti dolazak.
+ */
+export const SERVICE_DAY_ENDS_HOUR = 4;
+export function serviceDate(instant: Date, timeZone: string): string {
+  return utcToLocal(new Date(instant.getTime() - SERVICE_DAY_ENDS_HOUR * 3600_000), timeZone).date;
+}
+
 /** Dan u tjednu (1 = ponedjeljak … 7 = nedjelja) za kalendarski datum. */
 export function weekdayOf(date: string): number {
   const [y, m, d] = date.split('-').map(Number);

@@ -6,7 +6,7 @@ export interface GuestRow {
   id: number; name: string; phone: string | null; email: string | null; language: string;
   visits: number; no_shows: number; notes: string; tags: string[];
   reservations: number; last_visit: Date | null; next_visit: Date | null;
-  card_code: string | null; card_visits: number | null; card_redeemed: number | null;
+  card_code: string | null; card_visits: number | null; card_redeemed: number | null; card_stamps: number | null;
 }
 
 /**
@@ -22,7 +22,7 @@ export async function listGuests(db: Db, r: Restaurant, opts: { q?: string; now:
             count(res.id)::int as reservations,
             max(res.start_at) filter (where res.status in ('seated','completed')) as last_visit,
             min(res.start_at) filter (where res.status in ('confirmed','pending_guarantee') and res.start_at > $2) as next_visit,
-            min(lc.code) as card_code, min(lc.visits) as card_visits, min(lc.redeemed) as card_redeemed
+            min(lc.code) as card_code, min(lc.visits) as card_visits, min(lc.redeemed) as card_redeemed, min(lc.stamps) as card_stamps
        from guests g left join reservations res on res.guest_id = g.id left join loyalty_cards lc on lc.guest_id = g.id
       where g.restaurant_id = $1 and g.anonymized_at is null and (g.phone is not null or g.email is not null)
         and ($3::text is null or lower(g.name) like $3 or lower(coalesce(g.email, '')) like $3
